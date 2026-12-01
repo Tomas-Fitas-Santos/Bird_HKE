@@ -172,7 +172,12 @@ def build_index(batch: Path, browser_video: bool = False) -> dict:
         source = sources.get(str(path), str(path))
         marker = "/Bird_HKE/videos/"
         label = source.split(marker, 1)[-1] if marker in source else path.name
-        videos.append({"id": path.stem, "label": label, "has_gt": bool(entry.get("gt"))})
+        detection_dir = batch / "shared_detections" / path.stem
+        detection_video = detection_dir / "bird_object_detection.mp4"
+        detection_plot = detection_dir / "Detections.png"
+        videos.append({"id": path.stem, "label": label, "has_gt": bool(entry.get("gt")),
+                       "detection_video": relative_url(detection_video, batch) if available(detection_video) else None,
+                       "detection_plot": relative_url(detection_plot, batch) if available(detection_plot) else None})
 
     records = []
     for config in run["configs"]:
@@ -251,7 +256,7 @@ video,.empty{width:100%;aspect-ratio:16/9;background:#152231;border-radius:7px;o
 <p class="muted" id="coverage"></p><div id="bars"></div>
 <div class="tablewrap"><table id="numbers"></table></div>
 <p class="muted">Click a metric column to sort. Percentages are PCK × 100. Across videos, each video has equal weight; only videos with that metric for every displayed experiment enter the mean. N/A means unavailable, not zero. Raw and filtered phases are never mixed. Lower jitter indicates smoother predictions, not necessarily more accurate ones. Check coverage alongside NME and temporal errors, which exclude missing predictions.</p>
-</section><div id="grid"></div></main>
+</section><div id="shared-detection"></div><div id="grid"></div></main>
 <script id="data" type="application/json">__DATA__</script>
 <script>
 const d=JSON.parse(document.getElementById('data').textContent);
@@ -335,6 +340,14 @@ $('scope').onchange=comparison;$('metric').onchange=comparison;
 
 function render(){
   comparison();
+  const detection=$('shared-detection');detection.replaceChildren();
+  const input=d.videos.find(v=>v.id===$('video').value);
+  if(input&&(input.detection_video||input.detection_plot)){
+    const p=el('p','Shared YOLO detections: ');
+    if(input.detection_video)p.append(link('Detection video',input.detection_video),' · ');
+    if(input.detection_plot)p.append(link('Detection trajectory',input.detection_plot));
+    detection.append(p);
+  }
   const grid=$('grid');grid.replaceChildren();
   const records=d.records.filter(r=>r.video===$('video').value&&
     ($('scenario').value==='All'||r.scenario===$('scenario').value)&&

@@ -56,7 +56,7 @@ class BirdPoseEstimationPipeline:
         
         # Initialize components
         self.pose_model = self._load_pose_model()
-        self.yolo_model = get_yolo_model() if args.write_obj else None
+        self.yolo_model = get_yolo_model() if args.write_obj and not args.detection_cache else None
         
         # Load ground truth if provided
         self.gt_annotations = self._load_ground_truth()
@@ -170,7 +170,13 @@ class BirdPoseEstimationPipeline:
 
         # Step 1: Object Detection
         bboxes = None
-        if self.args.write_obj:
+        if self.args.detection_cache:
+            from tools.detection_cache import detector_settings, identity, load_cache
+            bboxes = load_cache(self.args.detection_cache,
+                                identity(self.args.video, detector_settings(cfg)),
+                                frame_count=len(frames), fps=fps)
+            print(f'Using shared detections: {self.args.detection_cache}')
+        elif self.args.write_obj:
             detector = BirdDetector(self.yolo_model, self.results_dir)
             bboxes = detector.detect_and_filter(frames, fps)
         
@@ -421,6 +427,8 @@ def parse_args():
                        help='Path to input video file')
     parser.add_argument('--gt', type=str, default=None,
                        help='Path to ground truth annotations (optional)')
+    parser.add_argument('--detection-cache', type=str, default=None,
+                       help='Reuse validated shared filtered detections without running YOLO')
     parser.add_argument('--write_obj', action='store_true',
                        help='Enable object detection and save results')
     parser.add_argument('--write_pose', action='store_true',

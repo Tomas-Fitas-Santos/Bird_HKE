@@ -289,6 +289,17 @@ def main():
     summary_file = Path(args.config).parent / 'run_results_summary.csv'
     summary_rows = []
 
+    # Separate detection from pose inference. One detector pass per video,
+    # shared by all configs. Dry-run prints but never executes the prepass.
+    shared_detection = '--write_obj' in flags
+    detection_root = Path(args.config).resolve().parent / 'shared_detections'
+    if shared_detection:
+        prepass = [sys.executable, 'Bird_HKE/tools/prepare_shared_detections.py',
+                   '--config', str(Path(args.config).resolve())]
+        print('Shared detection prepass:', ' '.join(prepass), flush=True)
+        if not args.dry_run:
+            subprocess.run(prepass, check=True)
+
     # ── list / execute ───────────────────────────────────────────────────
     failed = []
 
@@ -308,6 +319,8 @@ def main():
             "--filter_type", filter_type,
             *flags,
         ]
+        if shared_detection:
+            cmd.extend(['--detection-cache', str(detection_root / vid_name / 'detections.json')])
         # Only pass --gt if ground truth is provided
         gt_path = vid.get("gt")
         if gt_path:
