@@ -9,7 +9,7 @@ Run from the repository root:
   python -m comparison_models.posebh.train --scenario FD --resume
 
 Smoke test and recipe checks write nothing. Training writes ONLY inside its
-new, dedicated PoseBH_B/<scenario>/seed_2026 output directory.
+new, dedicated PoseBH-B/<scenario>/seed_2026 output directory.
 
 PoseBH-B shares the ViTPose-B data contract, augmentation sequence and the
 whole epoch/checkpoint/resume protocol; only the multi-head architecture, its
@@ -43,6 +43,7 @@ from comparison_models.posebh.recipe import RECIPE
 
 #: Files whose bytes define this experiment; hashed into every run manifest.
 IMPLEMENTATION_FILES = (
+    "model_paths.py",
     "comparison_models/posebh/model.py",
     "comparison_models/posebh/train.py",
     "comparison_models/posebh/recipe.py",

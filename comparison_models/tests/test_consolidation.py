@@ -66,8 +66,8 @@ class RegistryTests(unittest.TestCase):
             values = [getattr(m, attribute) for m in COMPARISON_MODELS.models.values()]
             self.assertEqual(len(set(values)), 3, f"{attribute} is not distinct")
         for model in COMPARISON_MODELS.models.values():
-            self.assertTrue(model.output_root.startswith(
-                "Bird_HKE/trained_models/External_Baselines/"))
+            from model_paths import model_root
+            self.assertEqual(Path(model.output_root), model_root(model.model_id))
             self.assertNotIn("_Training_Probes", model.output_root)
             self.assertIn("_Training_Probes", model.probe_root)
 

@@ -115,7 +115,7 @@ class IsolationTests(unittest.TestCase):
 
     def test_standard_vitpose_contract_points_to_official_single_task_config(self):
         cfg = BASELINES["vitpose-b"]
-        self.assertEqual(cfg.run_folder, "ViTPose_B")
+        self.assertEqual(cfg.run_folder, "ViTPose-B")
         self.assertEqual(cfg.upstream_folder, "vitpose")
         self.assertTrue(cfg.upstream_model_config.endswith(
             "ViTPose_base_simple_coco_256x192.py"))
@@ -146,7 +146,7 @@ class IsolationTests(unittest.TestCase):
     def test_posebh_registry_points_to_official_moe_config(self):
         entry = BASELINES["posebh-b"]
         self.assertEqual(entry.upstream_folder, "posebh")
-        self.assertEqual(entry.run_folder, "PoseBH_B")
+        self.assertEqual(entry.run_folder, "PoseBH-B")
         self.assertTrue(entry.upstream_model_config.endswith("vitb_posebh.py"))
         self.assertEqual(entry.adapter_config,
                          "comparison_models/posebh/recipe.py")
