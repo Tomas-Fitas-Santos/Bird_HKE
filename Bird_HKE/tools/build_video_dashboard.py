@@ -104,6 +104,50 @@ def export_metrics(batch: Path, data: dict) -> None:
     temporary.replace(target)
 
 
+
+def export_averages(batch: Path, data: dict) -> None:
+    """Equal-video-weight means on the common set, separately by phase."""
+    target = batch / "comparison_averages.csv"
+    temporary = target.with_suffix(".csv.tmp")
+    with temporary.open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=[
+            "scope", "model", "scenario", "seed", "phase", "metric",
+            "unit", "direction", "mean", "common_video_count",
+            "total_video_count", "common_video_ids"])
+        writer.writeheader()
+        for scope in ("all", "OS", "CS", "FD"):
+            groups = {}
+            for record in data["records"]:
+                if scope != "all" and record["scenario"] != scope:
+                    continue
+                group = (record["model"], record["scenario"], record["seed"])
+                groups.setdefault(group, {})[record["video"]] = record
+            if not groups:
+                continue
+            for phase in ("initial", "final"):
+                for key, _, unit, direction in METRICS:
+                    def number(records, video):
+                        record = records.get(video)
+                        if record is None or record["status"] != "completed":
+                            return None
+                        return record["phases"][phase]["values"].get(key)
+                    common = [video["id"] for video in data["videos"]
+                              if all(number(records, video["id"]) is not None
+                                     for records in groups.values())]
+                    for (model, scenario, seed), records in sorted(groups.items()):
+                        mean = (sum(number(records, video) for video in common) / len(common)
+                                if common else None)
+                        writer.writerow({
+                            "scope": scope, "model": model, "scenario": scenario,
+                            "seed": seed, "phase": phase, "metric": key,
+                            "unit": "fraction" if unit == "%" else unit,
+                            "direction": direction, "mean": mean,
+                            "common_video_count": len(common),
+                            "total_video_count": len(data["videos"]),
+                            "common_video_ids": ";".join(common)})
+    temporary.replace(target)
+
+
 def build_index(batch: Path, browser_video: bool = False) -> dict:
     run = json.loads((batch / "run_config.json").read_text(encoding="utf-8"))
     manifest_path = batch / "video_manifest.json"
@@ -161,6 +205,8 @@ def build_index(batch: Path, browser_video: bool = False) -> dict:
                     "plots": plots,
                 }
             record["folder"] = relative_url(folder, batch) if folder.is_dir() else None
+            coordinates = folder / "pose_coordinates.npz"
+            record["coordinates"] = relative_url(coordinates, batch) if status == "completed" and available(coordinates) else None
             records.append(record)
     reports = [{"label": name, "url": relative_url(batch / name, batch)}
                for name in ("run_results_summary.csv", "run_results_average.csv",
@@ -299,6 +345,7 @@ function render(){
       const v=el('video');v.src=phase.video;v.controls=true;v.preload='none';v.muted=true;
       card.append(v,link('Open original MP4',phase.original));
     }else{card.append(el('div',r.status==='completed'?'Video not available':r.status,'empty'))}
+    if(r.coordinates){const p=el('p');p.append(link('Download raw / filtered coordinates',r.coordinates));card.append(p)}
     if(phase.metrics){const detail=el('details');detail.append(el('summary','Metrics'),el('pre',phase.metrics));card.append(detail)}
     if(phase.plots.length){
       const detail=el('details');detail.append(el('summary','Plots ('+phase.plots.length+')'));
@@ -328,6 +375,8 @@ def main():
         parser.error("--browser-video requires ffmpeg on PATH")
     data = build_index(batch, args.browser_video)
     export_metrics(batch, data)
+    export_averages(batch, data)
+    data["reports"].insert(0, {"label": "comparison_averages.csv", "url": "comparison_averages.csv"})
     data["reports"].insert(0, {"label": "comparison_metrics.csv", "url": "comparison_metrics.csv"})
     payload = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
     target = batch / "index.html"
