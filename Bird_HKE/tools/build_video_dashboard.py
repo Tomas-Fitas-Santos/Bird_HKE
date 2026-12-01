@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 from pathlib import Path
 import os
 import shutil
@@ -50,6 +51,59 @@ def video_preview(path: Path, browser_video: bool) -> Path:
         return path
 
 
+METRICS = (
+    ("PCK@0.03_mean", "PCK@0.03", "%", "higher"),
+    ("PCK@0.05_mean", "PCK@0.05", "%", "higher"),
+    ("PCK@0.03_visible_mean", "PCK@0.03 visible", "%", "higher"),
+    ("PCK@0.03_occluded_mean", "PCK@0.03 occluded", "%", "higher"),
+    ("PCK@0.05_visible_mean", "PCK@0.05 visible", "%", "higher"),
+    ("PCK@0.05_occluded_mean", "PCK@0.05 occluded", "%", "higher"),
+    ("normalized_jitter", "Normalized jitter", "ratio", "lower"),
+    ("velocity_error", "Velocity error", "px/s", "lower"),
+    ("acceleration_error", "Acceleration error", "px/s²", "lower"),
+    ("PCK_AUC", "PCK AUC (0.01–0.20)", "area", "higher"),
+)
+GT_METRICS = {key for key, _, _, _ in METRICS if key != "normalized_jitter"}
+
+
+def parse_metrics(text: str, has_gt: bool) -> dict:
+    values = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition(":")
+        key = key.strip()
+        if not sep or key not in {m[0] for m in METRICS}:
+            continue
+        if key in GT_METRICS and not has_gt:
+            continue
+        try:
+            number = float(value.strip())
+        except ValueError:
+            continue
+        if math.isfinite(number):
+            values[key] = number
+    return values
+
+
+def export_metrics(batch: Path, data: dict) -> None:
+    target = batch / "comparison_metrics.csv"
+    temporary = target.with_suffix(".csv.tmp")
+    keys = [m[0] for m in METRICS]
+    with temporary.open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=[
+            "model", "scenario", "seed", "video", "phase", "ground_truth_supplied",
+            "status", *keys])
+        writer.writeheader()
+        for record in data["records"]:
+            for phase, info in record["phases"].items():
+                writer.writerow({
+                    **{k: record[k] for k in ("model", "scenario", "seed", "video", "status")},
+                    "phase": phase,
+                    "ground_truth_supplied": record["has_gt"],
+                    **(info["values"] if record["status"] == "completed" else {}),
+                })
+    temporary.replace(target)
+
+
 def build_index(batch: Path, browser_video: bool = False) -> dict:
     run = json.loads((batch / "run_config.json").read_text(encoding="utf-8"))
     manifest_path = batch / "video_manifest.json"
@@ -71,7 +125,7 @@ def build_index(batch: Path, browser_video: bool = False) -> dict:
         source = sources.get(str(path), str(path))
         marker = "/Bird_HKE/videos/"
         label = source.split(marker, 1)[-1] if marker in source else path.name
-        videos.append({"id": path.stem, "label": label})
+        videos.append({"id": path.stem, "label": label, "has_gt": bool(entry.get("gt"))})
 
     records = []
     for config in run["configs"]:
@@ -87,7 +141,7 @@ def build_index(batch: Path, browser_video: bool = False) -> dict:
             folder = output / video["id"]
             status = summary.get((cfg_path.stem, video["id"]), "pending")
             record = {"model": model, "scenario": scenario, "seed": seed,
-                      "video": video["id"], "status": status, "phases": {}}
+                      "video": video["id"], "status": status, "has_gt": video["has_gt"], "phases": {}}
             for phase in ("initial", "final"):
                 directory = folder / phase
                 path = directory / "head_pose_estimation.mp4"
@@ -98,11 +152,12 @@ def build_index(batch: Path, browser_video: bool = False) -> dict:
                 metrics_path = directory / "evaluation_metrics.txt"
                 plots = [{"label": p.stem, "url": relative_url(p, batch)}
                          for p in sorted(directory.glob("*.png")) if available(p)]
+                metrics_text = metrics_path.read_text(encoding="utf-8", errors="replace") if available(metrics_path) else ""
                 record["phases"][phase] = {
                     "video": relative_url(preview, batch) if playable else None,
                     "original": relative_url(path, batch) if playable else None,
-                    "metrics": metrics_path.read_text(encoding="utf-8", errors="replace")
-                    if available(metrics_path) else "",
+                    "metrics": metrics_text,
+                    "values": parse_metrics(metrics_text, video["has_gt"]) if status == "completed" else {},
                     "plots": plots,
                 }
             record["folder"] = relative_url(folder, batch) if folder.is_dir() else None
@@ -112,7 +167,7 @@ def build_index(batch: Path, browser_video: bool = False) -> dict:
                             "hypothesis_OS_vs_CS.csv", "hypothesis_FD_HRNet.csv",
                             "video_manifest.json", "launcher.log")
                if available(batch / name)]
-    return {"videos": videos, "records": records, "reports": reports, "batch": batch.name}
+    return {"videos": videos, "records": records, "reports": reports, "batch": batch.name, "metrics": METRICS}
 
 
 HTML = """<!doctype html>
@@ -129,6 +184,8 @@ video,.empty{width:100%;aspect-ratio:16/9;background:#152231;border-radius:7px;o
 .empty{display:grid;place-items:center;color:#cdd5e0}a{color:#176391}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f7fa;padding:10px;font-size:12px}
 .plots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.plots img{width:100%}details{margin-top:12px}summary{cursor:pointer;font-weight:600}
 .report{display:inline-block;margin:4px 14px 4px 0}
+.comparison{background:white;border:1px solid #dce2e9;border-radius:12px;padding:16px;margin-top:18px}
+.tablewrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}th,td{text-align:right;border-bottom:1px solid #e1e6ec;padding:9px;white-space:nowrap}th:first-child,td:first-child{text-align:left}th button{border:0;font-size:12px;padding:2px;font-weight:600;background:transparent}td.na{color:#8794a3} .barrow{display:flex;align-items:center;gap:12px;margin:6px 0}.barlabel{width:180px;flex-shrink:0;font-size:12px}.bartrack{flex:1;background:#e8edf2;border-radius:4px;height:15px;overflow:hidden}.barfill{height:100%;background:#337a9c}.barval{width:86px;text-align:right;font-size:12px}
 </style></head>
 <body><header><h1>Bird_HKE · Video results</h1><p id="subtitle" class="muted"></p><div id="reports"></div></header>
 <main><div class="controls">
@@ -139,7 +196,13 @@ video,.empty{width:100%;aspect-ratio:16/9;background:#152231;border-radius:7px;o
 <label>Show<select id="status"><option>All</option><option>completed</option><option>pending</option><option>failed</option></select></label>
 <button id="play">Play visible videos</button><button id="pause">Pause all</button>
 </div><p class="muted">Results reflect the last dashboard generation. Without verified ground truth, motion and jitter are descriptive, not pose accuracy. Confidence scores may not be calibrated.</p>
-<div id="grid"></div></main>
+<section class="comparison"><h2>Numerical comparison</h2>
+<div class="controls"><label>Scope<select id="scope"><option value="video">Selected video</option><option value="all">All videos — common subset</option></select></label>
+<label>Chart metric<select id="metric"></select></label></div>
+<p class="muted" id="coverage"></p><div id="bars"></div>
+<div class="tablewrap"><table id="numbers"></table></div>
+<p class="muted">Click a metric column to sort. Percentages are PCK × 100. Across videos, each video has equal weight; only videos with that metric for every displayed experiment enter the mean. N/A means unavailable, not zero. Raw and filtered phases are never mixed.</p>
+</section><div id="grid"></div></main>
 <script id="data" type="application/json">__DATA__</script>
 <script>
 const d=JSON.parse(document.getElementById('data').textContent);
@@ -152,7 +215,77 @@ for(const m of [...new Set(d.records.map(r=>r.model))].sort())option($('model'),
 const completed=d.records.filter(r=>r.status==='completed').length;
 $('subtitle').textContent=d.batch+' · '+completed+' / '+d.records.length+' completed · '+d.videos.length+' input videos';
 for(const r of d.reports){const a=link(r.label,r.url);a.className='report';$('reports').append(a)}
+
+let sortKey='PCK@0.05_mean';
+function comparison(){
+  const phase=$('phase').value;
+  const eligible=d.records.filter(r=>($('scenario').value==='All'||r.scenario===$('scenario').value)&&
+    ($('model').value==='All'||r.model===$('model').value)&&
+    ($('status').value==='All'||r.status===$('status').value));
+  const groups=new Map();
+  for(const r of eligible){
+    const id=r.model+' · '+r.scenario+' · '+r.seed;
+    if(!groups.has(id))groups.set(id,{label:id,records:new Map(),values:{},counts:{}});
+    groups.get(id).records.set(r.video,r);
+  }
+  const rows=[...groups.values()];
+  const videoIds=$('scope').value==='video'?[$('video').value]:d.videos.map(v=>v.id);
+  const number=(row,id,key)=>{
+    const r=row.records.get(id);
+    return r&&r.status==='completed'?r.phases[phase].values[key]:undefined;
+  };
+  const shared={};
+  for(const [key] of d.metrics){
+    shared[key]=videoIds.filter(id=>rows.length&&rows.every(row=>Number.isFinite(number(row,id,key))));
+    for(const row of rows){
+      // For a single video, keep available values visible even if a different
+      // run is pending. Multi-video aggregation uses identical video sets.
+      const ids=$('scope').value==='video'?videoIds.filter(id=>Number.isFinite(number(row,id,key))):shared[key];
+      row.counts[key]=ids.length;
+      if(ids.length)row.values[key]=ids.reduce((sum,id)=>sum+number(row,id,key),0)/ids.length;
+    }
+  }
+  const direction=d.metrics.find(m=>m[0]===sortKey)?.[3]||'higher';
+  rows.sort((a,b)=>{
+    const av=a.values[sortKey],bv=b.values[sortKey];
+    if(av===undefined&&bv===undefined)return a.label.localeCompare(b.label);
+    if(av===undefined)return 1;if(bv===undefined)return -1;
+    return direction==='higher'?bv-av:av-bv;
+  });
+  const fmt=(value,unit)=>value===undefined?'N/A':unit==='%'?(value*100).toFixed(2)+'%':value.toFixed(4);
+  const table=$('numbers');table.replaceChildren();
+  const head=el('tr');head.append(el('th','Experiment'));
+  for(const [key,label,unit] of d.metrics){
+    const th=el('th'),b=el('button',label+(unit==='%'?'':unit==='area'?'':' ('+unit+')'));
+    b.onclick=()=>{sortKey=key;comparison()};th.append(b);head.append(th);
+  }
+  table.append(head);
+  for(const row of rows){
+    const tr=el('tr');tr.append(el('td',row.label));
+    for(const [key,label,unit] of d.metrics){
+      const value=row.values[key],td=el('td',fmt(value,unit),value===undefined?'na':'');
+      td.title=row.counts[key]+' contributing video(s)';tr.append(td);
+    }
+    table.append(tr);
+  }
+  const metric=$('metric').value,info=d.metrics.find(m=>m[0]===metric);
+  const bars=$('bars');bars.replaceChildren();
+  const ranked=rows.filter(r=>Number.isFinite(r.values[metric])).sort((a,b)=>info[3]==='higher'?b.values[metric]-a.values[metric]:a.values[metric]-b.values[metric]);
+  $('coverage').textContent=info[1]+' · '+shared[metric].length+' of '+videoIds.length+' selected videos have values for every displayed experiment · '+(info[3]==='higher'?'Higher is better':'Lower is better');
+  if(!ranked.length){bars.append(el('p','No comparable values yet. Ground-truth metrics require verified annotations.','muted'));return}
+  const max=info[2]==='%'?1:Math.max(...ranked.map(r=>r.values[metric]),1e-12);
+  for(const row of ranked){
+    const bar=el('div',undefined,'barrow'),track=el('div',undefined,'bartrack'),fill=el('div',undefined,'barfill');
+    fill.style.width=Math.max(0,Math.min(100,row.values[metric]/max*100))+'%';track.append(fill);
+    bar.append(el('div',row.label,'barlabel'),track,el('div',fmt(row.values[metric],info[2]),'barval'));bars.append(bar);
+  }
+}
+for(const [key,label] of d.metrics)option($('metric'),key,label);
+$('metric').value='normalized_jitter';
+$('scope').onchange=comparison;$('metric').onchange=comparison;
+
 function render(){
+  comparison();
   const grid=$('grid');grid.replaceChildren();
   const records=d.records.filter(r=>r.video===$('video').value&&
     ($('scenario').value==='All'||r.scenario===$('scenario').value)&&
@@ -193,7 +326,10 @@ def main():
     batch = args.batch.resolve()
     if args.browser_video and not shutil.which("ffmpeg"):
         parser.error("--browser-video requires ffmpeg on PATH")
-    payload = json.dumps(build_index(batch, args.browser_video), ensure_ascii=False).replace("<", "\\u003c")
+    data = build_index(batch, args.browser_video)
+    export_metrics(batch, data)
+    data["reports"].insert(0, {"label": "comparison_metrics.csv", "url": "comparison_metrics.csv"})
+    payload = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
     target = batch / "index.html"
     temporary = target.with_suffix(".html.tmp")
     temporary.write_text(HTML.replace("__DATA__", payload), encoding="utf-8")
