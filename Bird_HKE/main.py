@@ -70,19 +70,23 @@ class BirdPoseEstimationPipeline:
     
     def _load_pose_model(self):
         """Load and configure pose estimation model."""
-        model = get_pose_net(cfg, is_train=False)
+        from tools.external_video_inference import EXTERNAL_VIDEO_MODELS, build_external_model
+        external = cfg.MODEL.NAME in EXTERNAL_VIDEO_MODELS
+        model = build_external_model(cfg.MODEL.NAME) if external else get_pose_net(cfg, is_train=False)
         
         if cfg.TEST.POSE_MODEL_FILE:
             print(f'Loading model from {cfg.TEST.POSE_MODEL_FILE}')
             state = torch.load(cfg.TEST.POSE_MODEL_FILE, map_location='cpu')
             state = _remap_legacy_keys(state)
-            info = model.load_state_dict(state, strict=False)
+            info = model.load_state_dict(state, strict=external)
             if info.missing_keys:
                 print(f'  WARNING – missing keys:    {info.missing_keys}')
             if info.unexpected_keys:
                 print(f'  WARNING – unexpected keys:  {info.unexpected_keys}')
             self._verify_uncertainty_calibration(cfg.TEST.POSE_MODEL_FILE)
         else:
+            if external:
+                raise ValueError('External inference requires trained weights')
             print('Warning: No pose model file specified in config')
         
         # Compute the same parameter/MAC/FLOP report used during training.

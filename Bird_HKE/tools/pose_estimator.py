@@ -351,6 +351,13 @@ class PoseEstimator:
     
     def _predict_pose(self, image, center=None, scale=None, box=None):
         """Run pose model on cropped image patch."""
+        if cfg.MODEL.NAME in ("vitpose-b", "posebh-b"):
+            from .external_video_inference import predict_external_pose
+            if box is None:
+                raise ValueError("External video inference requires a detection box")
+            self._last_uncertainty = None
+            return predict_external_pose(cfg.MODEL.NAME, self.model, image, box,
+                                         self.device, self.bbox_expand)
         rotation = 0
         
         # Convert box to center/scale

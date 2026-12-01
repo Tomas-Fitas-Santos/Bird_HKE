@@ -422,6 +422,10 @@ def _dataset_tag(config_name):
 def _model_family(config_name):
     """Extract a readable model family name from config stem."""
     name = config_name.lower()
+    if 'vitpose' in name:
+        return 'ViTPose-B'
+    if 'posebh' in name:
+        return 'PoseBH-B'
     if 'vhr' in name:
         return 'VHR-BirdPose'
     if 'mamba_vit' in name:
