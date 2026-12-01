@@ -1,0 +1,49 @@
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from model_paths import MODEL_FOLDERS, run_relative, run_directory, resolve_config_path, trained_models_root
+
+
+class ModelStorageTests(unittest.TestCase):
+    def test_exact_layout_and_unique_slots(self):
+        self.assertEqual(len(MODEL_FOLDERS), 9)
+        slots = {run_relative(model, scenario, 2026)
+                 for model in MODEL_FOLDERS for scenario in ("OS", "CS", "FD")}
+        self.assertEqual(len(slots), 27)
+        self.assertEqual(run_relative("vhr-birdpose", "FD").as_posix(),
+                         "External_Baselines/VHR-BirdPose/FD/seed_2026")
+        self.assertEqual(run_relative("hr-mamba-sum", "CS", 2027).as_posix(),
+                         "HR-Mamba_sum/CS/seed_2027")
+
+    def test_external_root_and_seed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.dict(os.environ, {"BIRD_HKE_TRAINED_MODELS_ROOT": directory}):
+                root = Path(directory).resolve()
+                self.assertEqual(trained_models_root(), root)
+                expected = root / "HR-MambaViT/FD/seed_2027/model_best.pth"
+                self.assertEqual(Path(resolve_config_path(
+                    "Bird_HKE/trained_models/HR-MambaViT/FD/seed_2026/model_best.pth", 2027)), expected)
+                self.assertEqual(run_directory("posebh-b", "OS"), root / "External_Baselines/PoseBH-B/OS/seed_2026")
+                self.assertEqual(Path(resolve_config_path("Bird_HKE/trained_models/YOLOv8Bird.pt")), root / "YOLOv8Bird.pt")
+                self.assertFalse(expected.exists())
+
+    def test_default_and_explicit_legacy_paths(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"BIRD_HKE_TRAINED_MODELS_ROOT": ""}):
+            root = Path(directory).resolve()
+            self.assertEqual(run_directory("hrnet-w32", "FD", repo_root=root),
+                             root / "Bird_HKE/trained_models/HRNet-W32/FD/seed_2026")
+            old = root / "old_run/checkpoint.pth"
+            self.assertEqual(resolve_config_path(str(old), 2027, root), str(old))
+            legacy = "Bird_HKE/trained_models/BirdGaze_Full_Original_Dataset/HRNet_w32_birdgaze/repro_v3/uncertainty/seed_2026"
+            self.assertEqual(Path(resolve_config_path(legacy, 2027, root)), Path(legacy))
+
+    def test_bad_identifiers_rejected(self):
+        for model, scenario, seed in (("../escape", "FD", 2026), ("hrnet-w32", "../FD", 2026), ("hrnet-w32", "FD", -1)):
+            with self.assertRaises(ValueError):
+                run_relative(model, scenario, seed)
+
+if __name__ == "__main__":
+    unittest.main()

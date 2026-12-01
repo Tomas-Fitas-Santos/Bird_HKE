@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 import subprocess
 from typing import NamedTuple
+from model_paths import model_relative, run_directory, trained_models_root
 
 ROOT = Path(__file__).resolve().parents[2]
 SEED = 2026
@@ -35,12 +36,12 @@ class Baseline(NamedTuple):
 BASELINES = {
     "vitpose-b": Baseline(
         "vitpose", "c050ed29112da7704797cc1a65af0234b525010d",
-        "ViTPose_B", "comparison_models/vitpose/recipe.py",
+        model_relative("vitpose-b").name, "comparison_models/vitpose/recipe.py",
         "configs/body/2d_kpt_sview_rgb_img/topdown_heatmap/coco/"
         "ViTPose_base_simple_coco_256x192.py"),
     "posebh-b": Baseline(
         "posebh", "8f03438f913b559edb0a2beed54e77d1560edba3",
-        "PoseBH_B", "comparison_models/posebh/recipe.py",
+        model_relative("posebh-b").name, "comparison_models/posebh/recipe.py",
         "configs/body/2d_kpt_sview_rgb_img/topdown_heatmap/mdt/vitb_posebh.py"),
 }
 
@@ -249,9 +250,8 @@ def prepare(model: str, scenario: str, root: Path = ROOT, dataset_root: Path | N
     spec = BASELINES[model]
     root = root.resolve()
     dataset = (dataset_root or root / "BirdGaze_v2" / SCENARIOS[scenario]).resolve()
-    work = ensure_under(root / "Bird_HKE/trained_models/External_Baselines"
-                        / spec.run_folder / scenario / f"seed_{SEED}",
-                        root / "Bird_HKE/trained_models/External_Baselines")
+    work = ensure_under(run_directory(model, scenario, SEED, root),
+                        trained_models_root(root) / "External_Baselines")
     upstream = root / ".external_pose_sources" / spec.upstream_folder
     if check_upstream:
         check_git_pin(upstream, spec.revision)
@@ -294,7 +294,7 @@ def prepare(model: str, scenario: str, root: Path = ROOT, dataset_root: Path | N
 
 def reserve(work: Path, manifest: dict, root: Path = ROOT) -> Path:
     """Create a new model-specific run exactly once; existing work is immutable."""
-    dedicated_root = root / "Bird_HKE/trained_models/External_Baselines"
+    dedicated_root = trained_models_root(root) / "External_Baselines"
     ensure_under(work, dedicated_root)
     if not manifest["training_ready"]:
         raise ValueError("Cannot reserve: the model-specific training adapter is not implemented")

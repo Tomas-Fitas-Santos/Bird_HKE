@@ -24,6 +24,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from dataset import birdgaze  # noqa: E402
 from lib.config.default import _C as cfg  # noqa: E402
 from lib.config.default import update_config  # noqa: E402
+from model_paths import resolve_config_path  # noqa: E402
 from lib.core.function import _average_pose_outputs  # noqa: E402
 from lib.core.function import _flip_back_output  # noqa: E402
 from lib.core.inference import spatial_probability_numpy  # noqa: E402
@@ -124,7 +125,7 @@ def main():
     checkpoint = args.checkpoint or cfg.TEST.POSE_MODEL_FILE
     if not checkpoint:
         raise ValueError('provide --checkpoint or TEST.POSE_MODEL_FILE')
-    checkpoint = os.path.abspath(os.path.expanduser(checkpoint))
+    checkpoint = os.path.abspath(resolve_config_path(checkpoint, int(cfg.REPRODUCIBILITY.SEED)))
     if not os.path.isfile(checkpoint):
         raise FileNotFoundError(checkpoint)
 
@@ -286,7 +287,8 @@ def main():
             ),
         },
     }
-    output = args.output or str(Path(checkpoint).with_name('uncertainty_calibration.json'))
+    output = (resolve_config_path(args.output, int(cfg.REPRODUCIBILITY.SEED))
+              if args.output else str(Path(checkpoint).with_name('uncertainty_calibration.json')))
     output_path = Path(output).expanduser().resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open('w', encoding='utf-8') as handle:

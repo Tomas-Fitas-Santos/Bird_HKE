@@ -236,14 +236,13 @@ again with the same YAML. Because `TRAIN.RESUME_FROM_CKPT: true`, it continues
 at the following epoch. Unexpected termination can lose work from the active
 epoch, but the previous completed epoch remains safe.
 
-The CS and OS configs write to `repro_v2/baseline/seed_2026`; the corrected FD
-configs write to `repro_v3/uncertainty/seed_2026`. This preserves previously trained
-models and prevents baseline and uncertainty checkpoints from being mixed.
-`TRAIN.RESUME_FROM_CKPT: true` is safe within those directories: it resumes
-only a matching reproducible run. For an independent repeat, use another seed
-and separate output directories. All architectures in one comparison must use
-the same seed set; seeds 2026, 2027, and 2028 are a reasonable three-run
-campaign for reporting mean and standard deviation.
+All new runs use the unified model/scenario/seed hierarchy described in
+[Model storage](docs/MODEL_STORAGE.md). CS and OS retain the baseline
+`bird_hke_repro_v2` protocol; FD retains `bird_hke_repro_v3`.
+The storage change does not change model architectures or training parameters.
+Use a distinct seed for an independent native repeat. External training recipes
+currently fix seed 2026. Never mix historical and definitive checkpoints in one
+slot; strict protocol/recipe verification remains enforced.
 
 Deterministic settings and recorded environments make runs scientifically
 reproducible, but bit-for-bit equality between different GPU architectures is
@@ -301,8 +300,8 @@ and per-keypoint split-conformal highest-density regions using only
 ```bash
 python Bird_HKE/tools/calibrate_uncertainty.py \
   --cfg Bird_HKE/experiments/HRNet/hrnet_w32_birdgaze_FD.yaml \
-  --checkpoint Bird_HKE/trained_models/BirdGaze_Full_Original_Dataset/HRNet_w32_birdgaze/repro_v3/uncertainty/seed_2026/model_best.pth \
-  --output Bird_HKE/trained_models/BirdGaze_Full_Original_Dataset/HRNet_w32_birdgaze/repro_v3/uncertainty/seed_2026/uncertainty_calibration.json
+  --checkpoint Bird_HKE/trained_models/HRNet-W32/FD/seed_2026/model_best.pth \
+  --output Bird_HKE/trained_models/HRNet-W32/FD/seed_2026/uncertainty_calibration.json
 ```
 
 For video inference with that model, set `UNCERTAINTY.CALIBRATION_FILE` to the

@@ -14,6 +14,9 @@ import argparse
 import itertools
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from model_paths import resolve_config_path
+
 try:
     import yaml
 except ImportError:
@@ -51,7 +54,8 @@ def _get_output_dir_from_yaml(yaml_path):
                 out = data['OUTPUT_DIR']
             except (KeyError, TypeError):
                 pass
-        return (out or '').strip("'\"")
+        return resolve_config_path((out or '').strip("'\""),
+                                   int(data.get("REPRODUCIBILITY", {}).get("SEED", 2026)))
     except Exception:
         return ''
 
@@ -163,19 +167,22 @@ def _parse_yaml_paths(yaml_path):
     paths = {}
     # TEST.POSE_MODEL_FILE  (critical – the trained weights)
     try:
-        paths["TEST.POSE_MODEL_FILE"] = data["TEST"]["POSE_MODEL_FILE"]
+        paths["TEST.POSE_MODEL_FILE"] = resolve_config_path(
+            data["TEST"]["POSE_MODEL_FILE"], int(data.get("REPRODUCIBILITY", {}).get("SEED", 2026)))
     except (KeyError, TypeError):
         pass
 
     # OUTPUT_DIR
     try:
-        paths["OUTPUT_DIR"] = data["OUTPUT_DIR"]
+        paths["OUTPUT_DIR"] = resolve_config_path(
+            data["OUTPUT_DIR"], int(data.get("REPRODUCIBILITY", {}).get("SEED", 2026)))
     except (KeyError, TypeError):
         pass
 
     # TEST.OUTPUT_DIR (some configs nest it)
     try:
-        paths["TEST.OUTPUT_DIR"] = data["TEST"]["OUTPUT_DIR"]
+        paths["TEST.OUTPUT_DIR"] = resolve_config_path(
+            data["TEST"]["OUTPUT_DIR"], int(data.get("REPRODUCIBILITY", {}).get("SEED", 2026)))
     except (KeyError, TypeError):
         pass
 

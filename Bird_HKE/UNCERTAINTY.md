@@ -15,8 +15,9 @@ not change the keypoint estimation pipeline:
 
 The smoke test and unit tests compare pose gradients and decoded coordinates
 between the baseline and auxiliary-output paths. FD uncertainty runs use the
-`bird_hke_repro_v3` protocol and `repro_v3/uncertainty/` directories so they
-cannot resume checkpoints produced by the earlier pose-changing design. CS and
+`bird_hke_repro_v3` protocol; the checkpoint protocol hash prevents resuming
+checkpoints from the earlier pose-changing design. New folders use the
+model/scenario/seed layout in [Model storage](../docs/MODEL_STORAGE.md). CS and
 OS remain baseline-only `bird_hke_repro_v2` experiments.
 
 ## Outputs

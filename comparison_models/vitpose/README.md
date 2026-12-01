@@ -52,7 +52,7 @@ A unit test checks both forward output and backward gradient parity against
 - It fingerprints the source and converted FD/OS/CS annotations, upstream
   baseline config, adapter files, scenario, and Python/CUDA/PyTorch runtime.
 - Training creates a brand-new directory only, under:
-  `Bird_HKE/trained_models/External_Baselines/ViTPose_B/<FD|OS|CS>/seed_2026/`.
+  `Bird_HKE/trained_models/External_Baselines/ViTPose-B/<FD|OS|CS>/seed_2026/`.
   It refuses to overwrite an existing run; `--resume` requires a matching
   manifest and a complete epoch checkpoint.
 - Last checkpoint saves model, optimizer, scheduler, AMP scaler, and

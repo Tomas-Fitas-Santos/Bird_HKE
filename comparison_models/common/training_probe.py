@@ -30,6 +30,7 @@ import torch
 from torch.utils.data import Subset
 
 from comparison_models.common.preflight import ROOT, SCENARIOS, sha256
+from model_paths import trained_models_root
 from comparison_models.common.birdgaze.dataset import coordinate_valid
 
 
@@ -150,7 +151,7 @@ def run_probe(model_name, scenario, train_examples=12, val_examples=8):
     val_set = select_real_examples(val_ds, val_examples, validation=True)
     # Probe should use the SAME actual model class, losses and trainer, not
     # a lightweight toy model or a second optimizer implementation.
-    scratch_root = ROOT / "Bird_HKE/trained_models/External_Baselines/_Training_Probes"
+    scratch_root = trained_models_root(ROOT) / "External_Baselines/_Training_Probes"
     scratch_root.mkdir(parents=True, exist_ok=True)
     # Two model/optimizer checkpoints + best slot may consume >2 GiB.
     if shutil.disk_usage(scratch_root).free < 5 * 1024 ** 3:

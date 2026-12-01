@@ -22,6 +22,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from comparison_models.common.birdgaze.conversion import SCENARIOS, sha256
+from model_paths import run_directory
 
 PINNED_MMPOSE_REVISION = "759b39c13fea6ba094afc1fa932f51dc1b11cbf9"
 
@@ -62,6 +63,7 @@ def recipe(scenario: str, root: Path, config: Path, dataset: Path) -> dict:
     converted = root / "comparison_models" / "generated" / scenario
     paths = {
         "config": config,
+        "model_paths": root / "model_paths.py",
         "source_train": dataset / "annot" / "train.json",
         "source_val": dataset / "annot" / "val.json",
         "coco_train": converted / "train_coco.json",
@@ -139,8 +141,7 @@ def main() -> None:
         "BIRDGAZE_DATASET_ROOT",
         str(ROOT / "BirdGaze_v2" / SCENARIOS[args.scenario])
     )).resolve()
-    work = (ROOT / "Bird_HKE/trained_models/External_Baselines/RTMPose_M"
-            / args.scenario / "seed_2026")
+    work = run_directory("rtmpose-m", args.scenario, 2026, ROOT)
     manifest_path = work / "birdgaze_training_recipe.json"
 
     try:

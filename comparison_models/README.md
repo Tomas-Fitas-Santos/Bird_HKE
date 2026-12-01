@@ -45,9 +45,9 @@ comparison_models/
 
 | id | Model | Environment | Entry point | Checkpoint root |
 |---|---|---|---|---|
-| `rtmpose-m` | RTMPose-M (official MMPose, BirdGaze recipe) | `rtmpose-torch27-venv` | `comparison_models.rtmpose.run_birdgaze` | `Bird_HKE/trained_models/External_Baselines/RTMPose_M` |
-| `vitpose-b` | ViTPose-B (standard single-task baseline) | `vitpose-b-cu128-venv` | `comparison_models.vitpose.train` | `.../External_Baselines/ViTPose_B` |
-| `posebh-b` | PoseBH-B (single-dataset adaptation) | `posebh-b-cu128-venv` | `comparison_models.posebh.train` | `.../External_Baselines/PoseBH_B` |
+| `rtmpose-m` | RTMPose-M (official MMPose, BirdGaze recipe) | `rtmpose-torch27-venv` | `comparison_models.rtmpose.run_birdgaze` | `Bird_HKE/trained_models/External_Baselines/RTMPose-M` |
+| `vitpose-b` | ViTPose-B (standard single-task baseline) | `vitpose-b-cu128-venv` | `comparison_models.vitpose.train` | `.../External_Baselines/ViTPose-B` |
+| `posebh-b` | PoseBH-B (single-dataset adaptation) | `posebh-b-cu128-venv` | `comparison_models.posebh.train` | `.../External_Baselines/PoseBH-B` |
 
 Run `python -m comparison_models.cli list` for the same table as JSON,
 including the pinned upstream revisions and setup scripts.

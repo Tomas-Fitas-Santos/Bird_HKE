@@ -16,6 +16,8 @@ REPOSITORY_ROOT = PROJECT_ROOT.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from lib.utilities.batching import resolve_batch_plan  # noqa: E402
+sys.path.insert(0, str(REPOSITORY_ROOT))
+from model_paths import NATIVE_CONFIG_STEMS, run_relative  # noqa: E402
 
 
 EXPECTED = {
@@ -183,20 +185,24 @@ def audit_file(path: Path) -> Tuple[dict, Any, List[str]]:
                         f'{key}: expected {expected!r}, found {actual!r}'
                     )
 
-        namespace = 'uncertainty' if uncertainty_expected else 'baseline'
-        version = 'repro_v3' if scenario == 'FD' else 'repro_v2'
-        required_fragment = f'/{version}/{namespace}/'
+        model = NATIVE_CONFIG_STEMS.get(path.stem)
+        if model is None:
+            raise ValueError(f'Unknown native experiment config: {path.stem}')
+        relative = run_relative(model, scenario, int(_get(config, 'REPRODUCIBILITY.SEED'))).as_posix()
+        expected_paths = {
+            'TRAIN.CKPT_DIR': f'Bird_HKE/trained_models/{relative}',
+            'TRAIN.LOG_DIR': f'Bird_HKE/trained_models/{relative}',
+            'TEST.POSE_MODEL_FILE': f'Bird_HKE/trained_models/{relative}/model_best.pth',
+            'TEST.OUTPUT_DIR': f'Bird_HKE/videos_experiments/{relative}',
+        }
         for key in RUN_DIRECTORY_KEYS:
             try:
                 value = str(_get(config, key)).replace('\\', '/')
             except KeyError:
                 problems.append(f'{key}: missing')
                 continue
-            if required_fragment not in value:
-                problems.append(
-                    f'{key}: {scenario} paths must contain '
-                    f'{required_fragment!r}; found {value!r}'
-                )
+            if value != expected_paths[key]:
+                problems.append(f'{key}: expected {expected_paths[key]!r}; found {value!r}')
         try:
             checkpoint_dir = str(_get(config, 'TRAIN.CKPT_DIR')).rstrip('/\\')
             log_dir = str(_get(config, 'TRAIN.LOG_DIR')).rstrip('/\\')

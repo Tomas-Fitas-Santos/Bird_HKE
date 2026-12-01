@@ -9,7 +9,7 @@ Run from the repository root:
   python -m comparison_models.vitpose.train --scenario FD --resume
 
 Smoke test and recipe checks write nothing. Training writes ONLY inside its
-new, dedicated ViTPose_B/<scenario>/seed_2026 output directory.
+new, dedicated ViTPose-B/<scenario>/seed_2026 output directory.
 
 Accumulation, AMP, checkpointing, strict resume and PCK validation are shared
 with PoseBH-B through ``comparison_models.common.training_utils``. Only the
@@ -45,6 +45,7 @@ from comparison_models.vitpose.recipe import RECIPE
 
 #: Files whose bytes define this experiment; hashed into every run manifest.
 IMPLEMENTATION_FILES = (
+    "model_paths.py",
     "comparison_models/vitpose/model.py",
     "comparison_models/vitpose/train.py",
     "comparison_models/vitpose/recipe.py",

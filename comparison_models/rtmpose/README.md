@@ -260,7 +260,7 @@ checkpoints and archive that failed, pre-epoch directory (with all logs and
 its original manifest) by renaming it:
 
 ```bash
-WORK="Bird_HKE/trained_models/External_Baselines/RTMPose_M/FD/seed_2026"
+WORK="Bird_HKE/trained_models/External_Baselines/RTMPose-M/FD/seed_2026"
 ARCHIVE="${WORK}_failed_pre_epoch_20261103_1827"
 if [ -d "$WORK" ]; then
   if [ -e "$ARCHIVE" ]; then
@@ -308,7 +308,7 @@ $RTMP_PY -m comparison_models.rtmpose.run_birdgaze --scenario FD --check-only \
   > comparison_models/generated/rtmpose_fd_preflight.log 2>&1
 tail -n 35 comparison_models/generated/rtmpose_fd_preflight.log
 
-WORK="Bird_HKE/trained_models/External_Baselines/RTMPose_M/FD/seed_2026"
+WORK="Bird_HKE/trained_models/External_Baselines/RTMPose-M/FD/seed_2026"
 ls -la "$WORK"
 find "$WORK" -type f -name '*.pth' -print
 test ! -e "$WORK/last_checkpoint"
@@ -331,7 +331,7 @@ tail -n 75 comparison_models/generated/rtmpose_fd_training.log
 ```
 
 The one official run writes only under
-`Bird_HKE/trained_models/External_Baselines/RTMPose_M/FD/seed_2026`.
+`Bird_HKE/trained_models/External_Baselines/RTMPose-M/FD/seed_2026`.
 
 To continue after an interrupted epoch from the latest committed checkpoint:
 

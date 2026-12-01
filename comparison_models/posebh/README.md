@@ -48,7 +48,7 @@ would require additional heterogeneous keypoint datasets.
 - Reads the existing BirdGaze FD, OS, CS images/annotations; does not
   modify the original images or native training code.
 - Saves **only** under
-  `Bird_HKE/trained_models/External_Baselines/PoseBH_B/<FD|OS|CS>/seed_2026/`.
+  `Bird_HKE/trained_models/External_Baselines/PoseBH-B/<FD|OS|CS>/seed_2026/`.
   The ViTPose-B, RTMPose and six native Bird_HKE model output paths are not
   touched. The PoseBH manifest includes source hashes of the shared
   read-only BirdGaze preprocessing and the model modules.
@@ -129,7 +129,7 @@ The integration probe uses 12 BirdGaze training and eight validation
 examples. Temporary weights live only in an isolated scratch namespace under
 `External_Baselines/_Training_Probes/`, then are cleaned automatically.
 It requires at least 5 GiB of available temporary storage and leaves the
-definitive `PoseBH_B/FD/seed_2026` directory untouched.
+definitive `PoseBH-B/FD/seed_2026` directory untouched.
 
 Once both interpreters and pinned sources are ready, run the complete
 no-production-training qualification:

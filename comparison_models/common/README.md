@@ -19,8 +19,8 @@ six native Bird_HKE models, RTMPose-M, or the existing uncertainty pipeline.
 - Four landmarks in order: crown, left eye, right eye, beak tip.
   Input 256×256, seed 2026, 100 epochs maximum, from-scratch training.
 - Separate new output prefixes only:
-  - `Bird_HKE/trained_models/External_Baselines/ViTPose_B/{FD,OS,CS}/seed_2026/`
-  - `Bird_HKE/trained_models/External_Baselines/PoseBH_B/{FD,OS,CS}/seed_2026/`
+  - `Bird_HKE/trained_models/External_Baselines/ViTPose-B/{FD,OS,CS}/seed_2026/`
+  - `Bird_HKE/trained_models/External_Baselines/PoseBH-B/{FD,OS,CS}/seed_2026/`
 - Never reuse native weights, RTMPose output paths, calibration artifacts,
   checkpoint manifests, training processes or shared environment packages.
 - Validation images select checkpoints; the held-out annotated videos are

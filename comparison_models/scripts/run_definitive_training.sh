@@ -81,7 +81,9 @@ while [ $# -gt 0 ]; do
 done
 
 PYTHON="${COMPARISON_CLI_PYTHON:-python3}"
-OUT_ROOT="$ROOT/Bird_HKE/trained_models/External_Baselines"
+OUT_ROOT="$("$PYTHON" -m model_paths --external-root)" || die "cannot resolve model root"
+# Freeze the root for child interpreters and detached tmux lanes.
+export BIRD_HKE_TRAINED_MODELS_ROOT="$(dirname "$OUT_ROOT")"
 
 # On some cluster logins LD_LIBRARY_PATH points at a CUDA directory whose
 # libtinfo/libevent shadows tmux's own bundled libraries, and tmux then dies
@@ -93,15 +95,8 @@ else
 fi
 
 run_dir_for() {
-  # Mirrors preflight.prepare(): External_Baselines/<Run_Folder>/<SC>/seed_2026
-  local model="${1%%:*}" scenario="${1##*:}" folder
-  case "$model" in
-    vitpose-b) folder=ViTPose_B ;;
-    posebh-b)  folder=PoseBH_B ;;
-    rtmpose-m) folder=RTMPose_M ;;
-    *)         die "unknown model '$model'" ;;
-  esac
-  printf '%s/%s/%s/seed_2026' "$OUT_ROOT" "$folder" "$scenario"
+  local model="${1%%:*}" scenario="${1##*:}"
+  "$PYTHON" -m model_paths --model "$model" --scenario "$scenario" --seed 2026
 }
 
 run_done() {
@@ -185,6 +180,8 @@ for i in "${!LANE_GPU[@]}"; do
   # The tmux server was started without LD_LIBRARY_PATH (see above), so put it
   # back for the training processes themselves.
   [ -z "${LD_LIBRARY_PATH:-}" ] || printf 'export LD_LIBRARY_PATH=%q\n' "$LD_LIBRARY_PATH" >> "$lane"
+  printf 'export BIRD_HKE_TRAINED_MODELS_ROOT=%q\n' "$BIRD_HKE_TRAINED_MODELS_ROOT" >> "$lane"
+  printf 'cd %q\n' "$ROOT" >> "$lane"
   for spec in ${LANE_SPECS[$i]}; do
     model="${spec%%:*}"; scenario="${spec##*:}"
     run_done "$spec" && continue
