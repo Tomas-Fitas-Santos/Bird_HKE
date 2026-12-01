@@ -63,7 +63,7 @@ def evaluate_jitter_only(poses_initial, poses_final, results_dir, fps=None, has_
     initial_dir = Path(results_dir) / 'initial'
     initial_dir.mkdir(parents=True, exist_ok=True)
     initial_temporal = _temporal_metrics(pred_initial, None, dt)
-    metrics['initial'] = {'normalized_jitter': initial_temporal['normalized_jitter']}
+    metrics['initial'] = {k: initial_temporal[k] for k in ('normalized_jitter', 'prediction_coverage', 'jitter_samples')}
     save_metrics(metrics['initial'], initial_dir, 'Initial')
 
     if has_final and poses_final is not None:
@@ -71,7 +71,7 @@ def evaluate_jitter_only(poses_initial, poses_final, results_dir, fps=None, has_
         final_dir.mkdir(parents=True, exist_ok=True)
         pred_final = np.asarray(poses_final, dtype=float)
         final_temporal = _temporal_metrics(pred_final, None, dt)
-        metrics['final'] = {'normalized_jitter': final_temporal['normalized_jitter']}
+        metrics['final'] = {k: final_temporal[k] for k in ('normalized_jitter', 'prediction_coverage', 'jitter_samples')}
         save_metrics(metrics['final'], final_dir, 'Final')
 
     return metrics
@@ -236,7 +236,8 @@ def evaluate_uncertainty_predictions(
             1, quality_array.size + 1
         )
         coverage = np.arange(1, quality_array.size + 1) / quality_array.size
-        selective_aurc = float(np.trapz(cumulative_risk, coverage))
+        integrate = getattr(np, 'trapezoid', None) or np.trapz
+        selective_aurc = float(integrate(cumulative_risk, coverage))
     else:
         selective_aurc = 0.0
 
@@ -291,17 +292,13 @@ def compute_pck(pred, gt_joints, visibility, ref_size, threshold=0.05, apply_vis
     if pred.shape != gt_joints.shape:
         return np.zeros(len(gt_joints))
     
-    # Handle NaN values in predictions
-    if np.any(np.isnan(pred)):
-        return np.zeros(len(gt_joints))
-    
-    # Calculate normalized error
+    # Invalid or missing predictions fail only their own keypoint.
+    pred_valid = np.isfinite(pred).all(axis=1) & (pred >= 0).all(axis=1)
+    gt_valid = np.isfinite(gt_joints).all(axis=1) & (gt_joints >= 0).all(axis=1)
     distances = np.linalg.norm(pred - gt_joints, axis=1)
-    normalized_distances = distances / float(ref_size)
-    
-    # Check if within threshold
-    correct = (normalized_distances <= threshold).astype(float)
-    
+    correct = ((distances / float(ref_size) <= threshold)
+               & pred_valid & gt_valid).astype(float)
+
     # Mask by visibility (optional)
     if apply_visibility:
         valid = visibility.astype(bool)
@@ -374,7 +371,10 @@ def _auc_from_thresholds(pck_dict, thresholds):
             vals.append(0.0)
     if not vals:
         return 0.0
-    return float(np.trapz(vals, x=thresholds))
+    if not any(pck_dict[thr] for thr in thresholds):
+        return float('nan')
+    integrate = getattr(np, 'trapezoid', None) or np.trapz
+    return float(integrate(vals, x=thresholds))
 
 
 def _collect_gt_sequences(gt_annotations, max_len):
@@ -390,68 +390,65 @@ def _collect_gt_sequences(gt_annotations, max_len):
 
 
 def _temporal_metrics(pred_seq, gt_seq, dt, vis_seq=None):
-    if pred_seq is None:
-        return {
-            'normalized_jitter': 0.0,
-            'velocity_error': 0.0,
-            'acceleration_error': 0.0
-        }
-
-    pred_seq = np.asarray(pred_seq, dtype=float)
+    """Jitter on valid predictions; GT derivative errors on visible valid joints."""
     metrics = {
-        'normalized_jitter': 0.0,
-        'velocity_error': 0.0,
-        'acceleration_error': 0.0
+        'normalized_jitter': float('nan'),
+        'velocity_error': float('nan'),
+        'acceleration_error': float('nan'),
+        'prediction_coverage': float('nan'),
+        'jitter_samples': 0,
+        'velocity_samples': 0,
+        'acceleration_samples': 0,
     }
-
-    if pred_seq.ndim != 3 or pred_seq.shape[0] < 2:
+    if pred_seq is None:
         return metrics
-
-    valid_mask = ~np.any(np.isnan(pred_seq), axis=2)
-    if vis_seq is not None and vis_seq.shape[:2] == valid_mask.shape:
-        valid_mask = valid_mask & (vis_seq > 0)
-
-    # Normalized Jitter (GT-independent):
-    #   NJ_t = ||p_{t+1} - 2*p_t + p_{t-1}|| / (||p_{t+1} - p_{t-1}|| / 2 + eps)
-    # Separates real fast motion (high accel + high speed -> moderate NJ)
-    # from model instability (high accel + low speed -> high NJ).
+    pred_seq = np.asarray(pred_seq, dtype=float)
+    if pred_seq.ndim != 3 or pred_seq.shape[0] == 0:
+        return metrics
+    pred_valid = np.isfinite(pred_seq).all(axis=2) & (pred_seq >= 0).all(axis=2)
+    metrics['prediction_coverage'] = float(pred_valid.mean())
     if pred_seq.shape[0] >= 3:
-        eps = 1e-6
+        # Preserve the original normalized-jitter formula, but do not mask it
+        # by GT visibility: this is a GT-independent descriptor.
         accel = pred_seq[2:] - 2 * pred_seq[1:-1] + pred_seq[:-2]
-        accel_norm = np.linalg.norm(accel, axis=2)  # (T-2, J)
         span = pred_seq[2:] - pred_seq[:-2]
-        speed_proxy = np.linalg.norm(span, axis=2) / 2.0  # (T-2, J)
-        nj = accel_norm / (speed_proxy + eps)
-        valid_nj = valid_mask[2:] & valid_mask[1:-1] & valid_mask[:-2]
-        metrics['normalized_jitter'] = _masked_mean(nj, valid_nj)
+        nj = np.linalg.norm(accel, axis=2) / (np.linalg.norm(span, axis=2) / 2.0 + 1e-6)
+        mask = pred_valid[2:] & pred_valid[1:-1] & pred_valid[:-2]
+        metrics['jitter_samples'] = int(mask.sum())
+        metrics['normalized_jitter'] = _masked_mean(nj, mask)
 
-    if gt_seq is not None and gt_seq.shape[:2] == pred_seq.shape[:2] and gt_seq.shape[0] >= 2:
-        gt_valid = ~np.any(np.isnan(gt_seq), axis=2)
-        if vis_seq is not None and vis_seq.shape[:2] == gt_valid.shape:
-            gt_valid = gt_valid & (vis_seq > 0)
-
-        v_pred = (pred_seq[1:] - pred_seq[:-1]) / dt
-        v_gt = (gt_seq[1:] - gt_seq[:-1]) / dt
-        v_err = np.linalg.norm(v_pred - v_gt, axis=2)
-        v_valid = valid_mask[1:] & valid_mask[:-1] & gt_valid[1:] & gt_valid[:-1]
-        metrics['velocity_error'] = _masked_mean(v_err, v_valid)
-
-        if gt_seq.shape[0] >= 3:
-            a_pred = (v_pred[1:] - v_pred[:-1]) / dt
-            a_gt = (v_gt[1:] - v_gt[:-1]) / dt
-            a_err = np.linalg.norm(a_pred - a_gt, axis=2)
-            a_valid = v_valid[1:] & v_valid[:-1]
-            metrics['acceleration_error'] = _masked_mean(a_err, a_valid)
-
+    if gt_seq is None:
+        return metrics
+    gt_seq = np.asarray(gt_seq, dtype=float)
+    if gt_seq.shape != pred_seq.shape:
+        raise ValueError(f'GT/prediction sequence mismatch: {gt_seq.shape} vs {pred_seq.shape}')
+    if not np.isfinite(dt) or dt <= 0:
+        raise ValueError(f'Invalid frame interval: {dt}')
+    gt_valid = np.isfinite(gt_seq).all(axis=2) & (gt_seq >= 0).all(axis=2)
+    if vis_seq is not None:
+        vis_seq = np.asarray(vis_seq)
+        if vis_seq.shape != gt_valid.shape:
+            raise ValueError(f'GT visibility shape mismatch: {vis_seq.shape}')
+        gt_valid &= vis_seq > 0
+    valid = pred_valid & gt_valid
+    if len(pred_seq) >= 2:
+        v_pred = np.diff(pred_seq, axis=0) / dt
+        v_gt = np.diff(gt_seq, axis=0) / dt
+        mask = valid[1:] & valid[:-1]
+        metrics['velocity_samples'] = int(mask.sum())
+        metrics['velocity_error'] = _masked_mean(np.linalg.norm(v_pred-v_gt, axis=2), mask)
+        if len(pred_seq) >= 3:
+            mask = valid[2:] & valid[1:-1] & valid[:-2]
+            metrics['acceleration_samples'] = int(mask.sum())
+            metrics['acceleration_error'] = _masked_mean(
+                np.linalg.norm((np.diff(v_pred, axis=0)-np.diff(v_gt, axis=0))/dt, axis=2), mask)
     return metrics
 
 
 def _masked_mean(values, mask):
     values = np.asarray(values, dtype=float)
-    mask = np.asarray(mask, dtype=bool)
-    if values.size == 0 or mask.sum() == 0:
-        return 0.0
-    return float(values[mask].mean())
+    mask = np.asarray(mask, dtype=bool) & np.isfinite(values)
+    return float(values[mask].mean()) if mask.any() else float('nan')
 
 
 def plot_pck_per_frame(pck_vals, results_dir, label):
@@ -481,7 +478,7 @@ def plot_pck_threshold_curve(pck_dict, thresholds, metrics, results_dir, label):
     results_dir = Path(results_dir)
 
     def _mean_curve(pck_map):
-        return [np.mean(pck_map[thr]) if pck_map[thr] else 0.0 for thr in thresholds]
+        return [np.mean(pck_map[thr]) if pck_map[thr] else float('nan') for thr in thresholds]
 
     x = thresholds
     y_vals = _mean_curve(pck_dict)
@@ -507,78 +504,75 @@ def plot_pck_threshold_curve(pck_dict, thresholds, metrics, results_dir, label):
 
 def _evaluate_split(poses, gt_annotations, results_dir, fps, label='Initial', pred_bboxes=None):
     thresholds = [0.01, 0.03, 0.05, 0.10, 0.15, 0.20]
+    poses = np.asarray(poses, dtype=float)
+    if poses.shape != (len(gt_annotations), 4, 2):
+        raise ValueError(f'Expected one four-keypoint prediction per GT frame: {poses.shape}, GT={len(gt_annotations)}')
 
-    # Joint-level aggregation (all 4 keypoints independently)
     pck = {thr: [] for thr in thresholds}
     pck_vis = {thr: [] for thr in thresholds}
     pck_occ = {thr: [] for thr in thresholds}
-    # Frame-level aggregation kept only for plotting per-frame PCK
     pck_frame = {thr: [] for thr in thresholds}
     ref_sizes = []
+    gt_seq, gt_vis_seq = _collect_gt_sequences(gt_annotations, len(poses))
+    normalized_errors = []
 
-    for frame_idx in range(len(poses)):
-        if frame_idx >= len(gt_annotations):
-            break
-
-        try:
-            gt_item = gt_annotations[frame_idx]
-            gt_joints = np.array(gt_item.get('joints'))
-            gt_vis = _normalize_visibility(gt_item.get('joints_vis', np.ones(gt_joints.shape[0])))
-            gt_scale = float(gt_item.get('scale', 1.0))
-            gt_bbox = gt_item.get('bbox', None)
-
-            headsize = gt_scale * 200.0 * math.sqrt(2)
-            bbox_size = _bbox_reference_size(gt_bbox)
-            if bbox_size is None:
-                pred_bbox = _pred_bbox_for_frame(pred_bboxes, frame_idx)
-                bbox_size = _bbox_reference_size(pred_bbox)
-            ref_size = bbox_size if bbox_size is not None else headsize
-            ref_sizes.append(ref_size)
-
+    for frame_idx, gt_item in enumerate(gt_annotations):
+        gt_joints = gt_seq[frame_idx]
+        gt_vis = gt_vis_seq[frame_idx]
+        valid = np.isfinite(gt_joints).all(axis=1) & (gt_joints >= 0).all(axis=1)
+        if not valid.any():
             for thr in thresholds:
-                pck_val = compute_pck(
-                    poses[frame_idx], gt_joints, gt_vis, ref_size,
-                    threshold=thr, apply_visibility=False
-                )
-                # Total mean over all keypoints (no pre-averaging between eyes)
-                pck[thr].extend(np.asarray(pck_val, dtype=float).tolist())
-
-                vis_mask = gt_vis.astype(bool)
-                occ_mask = ~vis_mask
-                pck_vis[thr].extend(np.asarray(pck_val, dtype=float)[vis_mask].tolist())
-                pck_occ[thr].extend(np.asarray(pck_val, dtype=float)[occ_mask].tolist())
-
-                # Keep frame-wise mean only for temporal plotting
-                pck_frame[thr].append(float(np.mean(pck_val)))
-
-        except Exception as e:
-            print(f"Error evaluating frame {frame_idx}: {e}")
+                pck_frame[thr].append(float('nan'))
             continue
+
+        # Use the same GT reference for all architectures. Never normalize by
+        # a model's predicted bounding box. Keep the historical GT scale fallback.
+        ref_size = _bbox_reference_size(gt_item.get('bbox'))
+        if ref_size is None:
+            ref_size = float(gt_item.get('scale', 0.0)) * 200.0 * math.sqrt(2)
+        if not np.isfinite(ref_size) or ref_size <= 0:
+            raise ValueError(f'Invalid GT normalization size at frame {frame_idx}')
+        ref_sizes.append(ref_size)
+
+        visible = valid & (gt_vis > 0)
+        occluded = valid & ~visible
+        pred = poses[frame_idx]
+        pred_valid = np.isfinite(pred).all(axis=1) & (pred >= 0).all(axis=1)
+        both = valid & pred_valid
+        normalized_errors.extend((np.linalg.norm(pred[both] - gt_joints[both], axis=1) / ref_size).tolist())
+        for thr in thresholds:
+            values = compute_pck(pred, gt_joints, gt_vis, ref_size, threshold=thr, apply_visibility=False)
+            # Missing GT is excluded; missing predictions are counted wrong.
+            pck[thr].extend(values[valid].tolist())
+            pck_vis[thr].extend(values[visible].tolist())
+            pck_occ[thr].extend(values[occluded].tolist())
+            pck_frame[thr].append(float(values[valid].mean()))
+
+    def mean(values):
+        return float(np.mean(values)) if values else float('nan')
 
     metrics = {}
     for thr in thresholds:
-        metrics[f'PCK@{thr:.2f}_mean'] = np.mean(pck[thr]) if pck[thr] else 0.0
-        metrics[f'PCK@{thr:.2f}_visible_mean'] = np.mean(pck_vis[thr]) if pck_vis[thr] else 0.0
-        metrics[f'PCK@{thr:.2f}_occluded_mean'] = np.mean(pck_occ[thr]) if pck_occ[thr] else 0.0
-
-    avg_ref_size = float(np.mean(ref_sizes)) if ref_sizes else 0.0
-    metrics['PCK@0.05_threshold_px'] = avg_ref_size * 0.05
-
+        metrics[f'PCK@{thr:.2f}_mean'] = mean(pck[thr])
+        metrics[f'PCK@{thr:.2f}_visible_mean'] = mean(pck_vis[thr])
+        metrics[f'PCK@{thr:.2f}_occluded_mean'] = mean(pck_occ[thr])
+    metrics['PCK@0.05_threshold_px'] = mean(ref_sizes) * 0.05
     metrics['PCK_AUC'] = _auc_from_thresholds(pck, thresholds)
     metrics['PCK_AUC_visible'] = _auc_from_thresholds(pck_vis, thresholds)
     metrics['PCK_AUC_occluded'] = _auc_from_thresholds(pck_occ, thresholds)
+    metrics['NME_valid_predictions'] = mean(normalized_errors)
+    metrics['gt_valid_keypoints'] = len(pck[thresholds[0]])
+    metrics['gt_visible_keypoints'] = len(pck_vis[thresholds[0]])
+    metrics['gt_occluded_keypoints'] = len(pck_occ[thresholds[0]])
+    metrics['gt_matched_predictions'] = len(normalized_errors)
 
     dt = 1.0 / float(fps) if fps else 1.0
-    gt_seq, gt_vis_seq = _collect_gt_sequences(gt_annotations, len(poses))
-    temporal = _temporal_metrics(poses, gt_seq, dt, gt_vis_seq)
-    metrics.update(temporal)
+    metrics.update(_temporal_metrics(poses, gt_seq, dt, gt_vis_seq))
 
-    if pck_frame[thresholds[0]]:
-        plot_pck_per_frame(pck_frame[thresholds[0]], results_dir, label)
-
+    if pck_frame[0.05]:
+        plot_pck_per_frame(pck_frame[0.05], results_dir, label)
     plot_pck_threshold_curve(pck, thresholds, metrics, results_dir, label)
     save_metrics(metrics, results_dir, label)
-
     return metrics
 
 
@@ -591,7 +585,7 @@ def save_metrics(metrics, results_dir, label):
     with open(save_path, 'w') as f:
         f.write(f"=== Evaluation Metrics ({label}) ===\n\n")
         for key, value in metrics.items():
-            f.write(f"{key}: {value:.4f}\n")
+            f.write(f"{key}: {value:.10g}\n")
 
     print(f'Saved metrics to: {save_path}')
 
