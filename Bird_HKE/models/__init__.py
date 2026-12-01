@@ -7,6 +7,8 @@ from .HR_MambaVit import get_pose_net as get_pose_net_mamba_vit
 
 def get_pose_net(cfg, is_train, **kwargs):
 	name = str(cfg['MODEL'].get('NAME', '')).lower()
+	if name in ('vitpose-b', 'posebh-b'):
+		raise ValueError('External comparison architectures must use their dedicated trainers or video inference adapters')
 
 	# HR-MambaViT  (parallel SSM + Attention branch)
 	if 'mamba_vit' in name:
