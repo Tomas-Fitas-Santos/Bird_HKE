@@ -8,8 +8,8 @@ and what is guaranteed about each group.
 
 Location: [`Bird_HKE/`](../Bird_HKE/). These are the architectures the thesis
 contributes. Their architectures, training protocol, uncertainty
-implementations, configuration files and trained-model paths are preserved
-exactly as developed in Phases 1-3.
+implementations and training parameters are preserved. The output layout is
+unified as described in [Model storage](MODEL_STORAGE.md).
 
 | Family | Config directory | Notes |
 |---|---|---|
@@ -26,7 +26,7 @@ that uncertainty is enabled only for the six FD configs.
 
 * Trainer: `Bird_HKE/tools/train.py`.
 * Environment: the native `bird_hke-cu128` conda environment.
-* Checkpoints: `Bird_HKE/trained_models/<dataset>/<family>/repro_v2|repro_v3/seed_2026/`.
+* Checkpoints: `Bird_HKE/trained_models/<model>/<scenario>/seed_2026/`; VHR-BirdPose is stored under `External_Baselines/VHR-BirdPose` but still uses the native trainer.
 * Uncertainty: `Bird_HKE/UNCERTAINTY.md`, `Bird_HKE/tools/calibrate_uncertainty.py`.
 
 **No file in this group imports `comparison_models`.** That invariant is
@@ -40,9 +40,9 @@ against recognised baselines under the same data, protocol and evaluation.
 
 | id | Model | Framework | Environment | Checkpoint root |
 |---|---|---|---|---|
-| `rtmpose-m` | RTMPose-M | official MMPose/MMEngine | `rtmpose-torch27-venv` | `Bird_HKE/trained_models/External_Baselines/RTMPose_M` |
-| `vitpose-b` | ViTPose-B (standard single-task) | plain PyTorch | `vitpose-b-cu128-venv` | `.../External_Baselines/ViTPose_B` |
-| `posebh-b` | PoseBH-B (single-dataset adaptation) | plain PyTorch | `posebh-b-cu128-venv` | `.../External_Baselines/PoseBH_B` |
+| `rtmpose-m` | RTMPose-M | official MMPose/MMEngine | `rtmpose-torch27-venv` | `Bird_HKE/trained_models/External_Baselines/RTMPose-M` |
+| `vitpose-b` | ViTPose-B (standard single-task) | plain PyTorch | `vitpose-b-cu128-venv` | `.../External_Baselines/ViTPose-B` |
+| `posebh-b` | PoseBH-B (single-dataset adaptation) | plain PyTorch | `posebh-b-cu128-venv` | `.../External_Baselines/PoseBH-B` |
 
 Exactly nine experiments: 3 models x FD/OS/CS, seed 2026, random
 initialisation, at most 100 epochs, no pretrained weights, no implicit reuse of
@@ -87,8 +87,8 @@ invariants are asserted by tests.
 ## Cross-group rules
 
 1. No runtime import in either direction.
-2. Comparison models never write inside a native `trained_models/` experiment
-   namespace; they use `External_Baselines/` exclusively.
+2. Each model owns a distinct storage subtree. VHR-BirdPose shares the native
+   trainer but is stored under `External_Baselines/`, like the other baselines.
 3. The native environment is never used to run a comparison model, and each
    comparison trainer refuses to start outside its own interpreter.
 4. Pinned upstream revisions are exact and upstream checkouts are never

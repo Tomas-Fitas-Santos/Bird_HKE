@@ -287,7 +287,8 @@ def main():
             ),
         },
     }
-    output = args.output or str(Path(checkpoint).with_name('uncertainty_calibration.json'))
+    output = (resolve_config_path(args.output, int(cfg.REPRODUCIBILITY.SEED))
+              if args.output else str(Path(checkpoint).with_name('uncertainty_calibration.json')))
     output_path = Path(output).expanduser().resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open('w', encoding='utf-8') as handle:
