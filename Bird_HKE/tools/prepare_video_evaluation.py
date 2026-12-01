@@ -125,13 +125,14 @@ def prepare_videos(root, batch):
         if not isinstance(rows, list) or len(rows) != FRAME_COUNTS[species]:
             raise ValueError(f"Unexpected annotation count: {gt}")
         offset = 193 if species == "TytoAlba" else 0
-        counts = {"valid": 0, "visible": 0, "occluded": 0, "missing": 0}
+        counts = {"valid": 0, "visible": 0, "occluded": 0, "missing": 0,
+                  "visibility_0_5": 0}
         for i, row in enumerate(rows):
             if frame_index(row) != offset + i:
                 raise ValueError(f"Non-consecutive annotation frame at {gt}:{i}")
             points = np.asarray(row["joints"], dtype=float)
             visible = np.asarray(row["joints_vis"], dtype=float).reshape(-1)
-            if points.shape != (4, 2) or visible.shape != (4,) or not np.isin(visible, (0, 1)).all():
+            if points.shape != (4, 2) or visible.shape != (4,) or not np.isin(visible, (0, 0.5, 1)).all():
                 raise ValueError(f"Invalid keypoint or visibility structure at {gt}:{i}")
             valid = np.isfinite(points).all(axis=1) & (points >= 0).all(axis=1)
             if row.get("joints_valid") is not None:
@@ -143,6 +144,9 @@ def prepare_videos(root, batch):
             if valid.any() and bbox_size(row.get("bbox")) <= 0:
                 raise ValueError(f"Invalid ground-truth bounding box at {gt}:{i}")
             counts["valid"] += int(valid.sum())
+            # Retain original fractional labels in the GT snapshot. Match the
+            # existing BirdGaze evaluator: positive visibility is visible.
+            counts["visibility_0_5"] += int((visible == 0.5).sum())
             counts["visible"] += int((valid & (visible > 0)).sum())
             counts["occluded"] += int((valid & (visible == 0)).sum())
             counts["missing"] += int((~valid).sum())
