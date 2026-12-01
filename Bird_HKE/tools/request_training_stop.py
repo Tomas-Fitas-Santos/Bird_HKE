@@ -6,10 +6,14 @@ import argparse
 import json
 import os
 import tempfile
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from model_paths import resolve_config_path
 
 
 STOP_REQUEST_FILENAME = 'stop_after_epoch.request'
@@ -33,7 +37,8 @@ def _load_run_directory(config_path: Path) -> Path:
     run_directory = train.get('LOG_DIR')
     if not run_directory:
         raise ValueError(f'{config_path}: TRAIN.LOG_DIR is missing or empty')
-    path = Path(os.path.expanduser(str(run_directory)))
+    seed = int(config.get('REPRODUCIBILITY', {}).get('SEED', 2026))
+    path = Path(resolve_config_path(str(run_directory), seed))
     return path if path.is_absolute() else Path.cwd() / path
 
 

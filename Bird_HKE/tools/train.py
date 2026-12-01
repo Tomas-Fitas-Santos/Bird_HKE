@@ -273,6 +273,19 @@ def main():
 
     update_config(cfg, args)
 
+    # Fail before logger/metadata writes when reusing an existing run.
+    target_dir = cfg.TRAIN.CKPT_DIR or cfg.LOG_DIR or os.path.join(os.getcwd(), 'log')
+    if os.path.isfile(os.path.join(target_dir, 'final_model.pth')):
+        raise FileExistsError(f'Completed run already exists: {target_dir}. Use a new seed or explicit new directory.')
+    requested_checkpoint = cfg.CKPT_FILE or 'checkpoint.pth'
+    checkpoint_path = (requested_checkpoint if os.path.isabs(requested_checkpoint)
+                       else os.path.join(target_dir, requested_checkpoint))
+    if (os.path.isfile(os.path.join(target_dir, 'model_best.pth')) or
+            os.path.isfile(os.path.join(target_dir, 'checkpoint.pth')) or
+            os.path.isfile(checkpoint_path)):
+        if not cfg.RESUME_FROM_CKPT or not os.path.isfile(checkpoint_path):
+            raise FileExistsError(f'Existing weights require a matching resume checkpoint: {target_dir}')
+
     use_cuda = torch.cuda.is_available() and len(cfg.GPUS) > 0
     if use_cuda:
         available_devices = torch.cuda.device_count()
