@@ -27,6 +27,8 @@ except ImportError:
 
 _SUMMARY_KEYS = [
     'config', 'video', 'flags', 'params_M', 'total_params_M', 'gmacs', 'gflops',
+    'initial_PCK@0.03_mean', 'initial_PCK@0.03_visible', 'initial_PCK@0.03_occluded',
+    'initial_PCK_AUC',
     'initial_PCK@0.05_mean', 'initial_PCK@0.05_visible', 'initial_PCK@0.05_occluded',
     'initial_PCK@0.05_threshold_px',
     'initial_normalized_jitter', 'initial_velocity_error', 'initial_acceleration_error',
@@ -116,6 +118,10 @@ def _collect_run_results(yaml_path, vid, flags):
 
     # Metric keys as written by metrics.py
     _kmap = [
+        ('PCK@0.03_mean',          'PCK@0.03_mean'),
+        ('PCK@0.03_visible',       'PCK@0.03_visible_mean'),
+        ('PCK@0.03_occluded',      'PCK@0.03_occluded_mean'),
+        ('PCK_AUC',               'PCK_AUC'),
         ('PCK@0.05_mean',          'PCK@0.05_mean'),
         ('PCK@0.05_visible',       'PCK@0.05_visible_mean'),
         ('PCK@0.05_occluded',      'PCK@0.05_occluded_mean'),
@@ -127,7 +133,8 @@ def _collect_run_results(yaml_path, vid, flags):
     for split in ('initial', 'final'):
         m = _parse_metrics_file(results_dir / split / 'evaluation_metrics.txt')
         for col_suffix, file_key in _kmap:
-            row[f'{split}_{col_suffix}'] = m.get(file_key, '')
+            row[f'{split}_{col_suffix}'] = (m.get(file_key, '')
+                if vid.get('gt') or file_key == 'normalized_jitter' else '')
 
     return row
 
