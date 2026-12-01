@@ -32,7 +32,7 @@ jobs:
         run: |
           python -m pip install --quiet --upgrade pip
           python -m pip install --quiet 'torch==2.7.1' --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install --quiet 'numpy<3' pyyaml yacs json_tricks scipy einops timm
+          python -m pip install --quiet 'numpy<3' pyyaml yacs json_tricks scipy einops timm matplotlib
       - name: Compile the native package
         run: python -m compileall -q Bird_HKE
       - name: Run reproducibility, uncertainty, protocol and dataset tests
