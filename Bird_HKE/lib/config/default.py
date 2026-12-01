@@ -3,6 +3,12 @@ import os
 import sys
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
+from pathlib import Path
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+from model_paths import resolve_config_path
+
 _C = CN()
 
 _C.OUTPUT_DIR = ''
@@ -188,11 +194,21 @@ def update_config(cfg, args):
     cfg.merge_from_file(args.cfg)
     cfg.merge_from_list(args.opts)
 
+    # Resolve canonical relative references after CLI overrides. Saved absolute
+    # paths are explicit and stay unchanged.
+    seed = int(cfg.REPRODUCIBILITY.SEED)
+    for node, keys in ((cfg, ('CKPT_DIR', 'CKPT_FILE', 'LOG_DIR', 'OUTPUT_DIR')),
+                       (cfg.TRAIN, ('CKPT_DIR', 'LOG_DIR')),
+                       (cfg.TEST, ('POSE_MODEL_FILE', 'DETECT_MODEL_FILE', 'OUTPUT_DIR'))):
+        for key in keys:
+            if key in node and node[key]:
+                node[key] = resolve_config_path(node[key], seed, _REPO_ROOT)
+
     if args.modelDir:
-        cfg.OUTPUT_DIR = args.modelDir
+        cfg.OUTPUT_DIR = resolve_config_path(args.modelDir, seed, _REPO_ROOT)
 
     if args.logDir:
-        cfg.LOG_DIR = args.logDir
+        cfg.LOG_DIR = resolve_config_path(args.logDir, seed, _REPO_ROOT)
 
     # If TRAIN.LOG_DIR is provided in the YAML, use it as the canonical
     # `LOG_DIR` so older code paths that read cfg.LOG_DIR continue to work.
