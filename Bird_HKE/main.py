@@ -188,6 +188,7 @@ class BirdPoseEstimationPipeline:
                 bboxes,
                 write_initial=self.args.write_pose
             )
+            self._save_pose_coordinates(results, fps, bboxes)
             self._save_uncertainty(results)
             
             # Step 3: Analysis and Visualization
@@ -204,6 +205,28 @@ class BirdPoseEstimationPipeline:
                 self._evaluate_jitter(results, fps)
         
         print(f"\nPipeline complete! Results saved to: {self.results_dir}")
+
+    def _save_pose_coordinates(self, results, fps, bboxes):
+        """Persist raw and filtered full-image coordinates for later evaluation.
+
+        Keep this separate from source videos and annotation directories.
+        Missing predictions are represented by NaN, never fabricated points.
+        """
+        target = self.results_dir / 'pose_coordinates.npz'
+        temporary = target.with_suffix('.npz.tmp')
+        initial = np.asarray(results['poses_initial'], dtype=np.float64)
+        final = np.asarray(results['poses_final'], dtype=np.float64)
+        if initial.ndim != 3 or initial.shape[1:] != (4, 2):
+            raise ValueError(f'Unexpected initial pose array: {initial.shape}')
+        if final.shape != initial.shape:
+            raise ValueError(f'Pose sequence shapes differ: {initial.shape}, {final.shape}')
+        boxes = np.asarray([self._bbox_to_points(bboxes, i)
+                            for i in range(len(initial))], dtype=np.float64)
+        with temporary.open('wb') as handle:
+            np.savez_compressed(handle, initial=initial, final=final,
+                                fps=np.float64(fps), bboxes=boxes)
+        temporary.replace(target)
+        print(f'Pose coordinates saved to: {target}')
 
     def _save_uncertainty(self, results):
         """Persist per-frame probabilistic diagnostics when UQ is enabled."""
