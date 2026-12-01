@@ -52,6 +52,9 @@ def video_preview(path: Path, browser_video: bool) -> Path:
 
 
 METRICS = (
+    ("PCK@0.01_mean", "PCK@0.01", "%", "higher"),
+    ("prediction_coverage", "Prediction coverage", "%", "higher"),
+    ("NME_valid_predictions", "NME (valid predictions)", "ratio", "lower"),
     ("PCK@0.03_mean", "PCK@0.03", "%", "higher"),
     ("PCK@0.05_mean", "PCK@0.05", "%", "higher"),
     ("PCK@0.03_visible_mean", "PCK@0.03 visible", "%", "higher"),
@@ -63,7 +66,7 @@ METRICS = (
     ("acceleration_error", "Acceleration error", "px/s²", "lower"),
     ("PCK_AUC", "PCK AUC (0.01–0.20)", "area", "higher"),
 )
-GT_METRICS = {key for key, _, _, _ in METRICS if key != "normalized_jitter"}
+GT_METRICS = {key for key, _, _, _ in METRICS if key not in ("normalized_jitter", "prediction_coverage")}
 
 
 def parse_metrics(text: str, has_gt: bool) -> dict:
@@ -247,7 +250,7 @@ video,.empty{width:100%;aspect-ratio:16/9;background:#152231;border-radius:7px;o
 <label>Chart metric<select id="metric"></select></label></div>
 <p class="muted" id="coverage"></p><div id="bars"></div>
 <div class="tablewrap"><table id="numbers"></table></div>
-<p class="muted">Click a metric column to sort. Percentages are PCK × 100. Across videos, each video has equal weight; only videos with that metric for every displayed experiment enter the mean. N/A means unavailable, not zero. Raw and filtered phases are never mixed.</p>
+<p class="muted">Click a metric column to sort. Percentages are PCK × 100. Across videos, each video has equal weight; only videos with that metric for every displayed experiment enter the mean. N/A means unavailable, not zero. Raw and filtered phases are never mixed. Lower jitter indicates smoother predictions, not necessarily more accurate ones. Check coverage alongside NME and temporal errors, which exclude missing predictions.</p>
 </section><div id="grid"></div></main>
 <script id="data" type="application/json">__DATA__</script>
 <script>

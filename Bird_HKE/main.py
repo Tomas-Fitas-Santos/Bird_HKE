@@ -147,16 +147,13 @@ class BirdPoseEstimationPipeline:
         if not self.args.gt:
             return None
         
-        try:
-            import json
-            with open(self.args.gt) as f:
-                gt = json.load(f)
-            print(f'Loaded GT annotations: {len(gt)} entries')
-            return gt
-        except Exception as e:
-            print(f'Failed to load GT annotations: {e}')
-            return None
-    
+        with open(self.args.gt, encoding='utf-8-sig') as f:
+            gt = json.load(f)
+        if not isinstance(gt, list) or not gt:
+            raise ValueError(f'Expected a non-empty per-frame ground-truth list: {self.args.gt}')
+        print(f'Loaded GT annotations: {len(gt)} entries')
+        return gt
+
     def run(self):
         """Execute the full pipeline."""
         # Load video
@@ -164,6 +161,9 @@ class BirdPoseEstimationPipeline:
         frames, fps, total_time = read_video_frames(self.args.video)
         print(f"Video info - Frames: {len(frames)}, FPS: {fps}, Duration: {total_time:.2f}s")
         
+        if self.gt_annotations is not None and len(self.gt_annotations) != len(frames):
+            raise ValueError(f'Decoded video frames ({len(frames)}) != GT records ({len(self.gt_annotations)})')
+
         # Step 1: Object Detection
         bboxes = None
         if self.args.write_obj:

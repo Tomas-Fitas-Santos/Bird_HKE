@@ -382,8 +382,18 @@ def _collect_gt_sequences(gt_annotations, max_len):
     gt_vis_seq = []
     for frame_idx in range(min(len(gt_annotations), max_len)):
         gt_item = gt_annotations[frame_idx]
-        gt_joints = np.array(gt_item.get('joints'))
-        gt_vis = _normalize_visibility(gt_item.get('joints_vis', np.ones(gt_joints.shape[0])))
+        gt_joints = np.asarray(gt_item.get('joints'), dtype=float).copy()
+        if gt_joints.shape != (4, 2):
+            raise ValueError(f'Invalid GT joint shape at frame {frame_idx}: {gt_joints.shape}')
+        gt_vis = _normalize_visibility(gt_item.get('joints_vis', np.ones(4)))
+        if gt_vis.shape != (4,):
+            raise ValueError(f'Invalid GT visibility shape at frame {frame_idx}: {gt_vis.shape}')
+        valid = np.isfinite(gt_joints).all(axis=1) & (gt_joints >= 0).all(axis=1)
+        if gt_item.get('joints_valid') is not None:
+            valid &= np.asarray(gt_item['joints_valid']).reshape(4) > 0
+        else:
+            valid &= np.any(gt_joints != 0, axis=1) | (gt_vis > 0)
+        gt_joints[~valid] = np.nan
         gt_seq.append(gt_joints)
         gt_vis_seq.append(gt_vis)
     return np.array(gt_seq), np.array(gt_vis_seq)
