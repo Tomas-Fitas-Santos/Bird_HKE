@@ -54,7 +54,8 @@ def _get_output_dir_from_yaml(yaml_path):
                 out = data['OUTPUT_DIR']
             except (KeyError, TypeError):
                 pass
-        return (out or '').strip("'\"")
+        return resolve_config_path((out or '').strip("'\""),
+                                   int(data.get("REPRODUCIBILITY", {}).get("SEED", 2026)))
     except Exception:
         return ''
 
