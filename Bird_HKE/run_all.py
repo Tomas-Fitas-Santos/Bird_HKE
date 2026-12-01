@@ -77,8 +77,8 @@ def _parse_metrics_file(path):
                     k, _, v = line.partition(':')
                     try:
                         value = float(v.strip())
-                            if math.isfinite(value):
-                                result[k.strip()] = value
+                        if math.isfinite(value):
+                            result[k.strip()] = value
                     except ValueError:
                         pass
     except Exception:
