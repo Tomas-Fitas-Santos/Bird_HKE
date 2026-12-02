@@ -79,3 +79,28 @@ else
     "$PY" -m pip install --no-deps --no-build-isolation -e "$ROOT/.external_pose_sources/rtmpose"
 fi
 "$PY" "$ROOT/comparison_models/rtmpose/make_overlay.py"
+
+# Register the local overlay in this Conda environment so normal Python
+# inference imports also work, not only launcher subprocesses with PYTHONPATH.
+"$PY" - "$ROOT" <<'PY'
+import site
+import sys
+from pathlib import Path
+root = Path(sys.argv[1]).resolve()
+overlay = root / ".external_pose_sources/rtmpose_birdgaze_overlay"
+assert (overlay / "mmpose/.mim/configs").is_dir(), (
+    "Overlay configuration link is missing; rebuild the overlay locally, "
+    "rather than copying the Titan absolute symlink."
+)
+site_dir = Path(site.getsitepackages()[0])
+(site_dir / "bird_hke_rtmpose_overlay.pth").write_text(str(overlay) + "\n")
+PY
+env -u PYTHONPATH "$PY" - "$ROOT" <<'PY'
+import sys
+from pathlib import Path
+import mmpose
+from mmpose.models.heads import RTMCCHead
+expected = Path(sys.argv[1]) / ".external_pose_sources/rtmpose_birdgaze_overlay/mmpose"
+assert Path(mmpose.__file__).resolve().parent == expected.resolve(), mmpose.__file__
+print("Normal Python imports the pinned RTMPose overlay: PASS")
+PY
