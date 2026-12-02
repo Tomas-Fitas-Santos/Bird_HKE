@@ -93,7 +93,7 @@ baselines comparable with each other and with the native research models.
 | **Seed 2026** everywhere | Bird_HKE-wide reproducibility convention. |
 | **PoseBH-B is a single-dataset adaptation** | One active MoE expert, four keypoints, no cross-dataset CPS/CSS. Upstream's `ProtoFreezeHook(50)`, `MultiheadFreezeHook`, `BackboneFreezeHook`, `CPSInitHook(50)` and `CSSEnableHook(50)` drive that multi-dataset machinery and are therefore not applicable. Always label it `PoseBH-B (single-dataset adaptation)`. |
 | **fp16 dynamic GradScaler for ViTPose-B** | Upstream trains ViTPose-B in fp32. The shared AMP path is kept for memory reasons; it does not change the optimizer, the schedule or the clip norm. |
-| **Validation every 10 epochs** (RTMPose `val_interval`) | Matches the upstream `evaluation interval=10`; kept, and it is also what the two custom trainers do. |
+| **Validation every epoch** (all nine architectures) | New RTMPose runs override upstream `val_interval=10` with `1` for consistent checkpoint selection. The completed November 2026 RTMPose runs validated every ten epochs; their recorded recipes and checkpoints remain unchanged. ViTPose, PoseBH and native trainers already validate every epoch. |
 
 ## Verification status
 

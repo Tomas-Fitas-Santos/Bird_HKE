@@ -84,7 +84,7 @@ warmup_iters = 1000
 cosine_begin = total_epochs // 2
 
 max_epochs = total_epochs
-train_cfg = dict(max_epochs=total_epochs, val_interval=10)
+train_cfg = dict(max_epochs=total_epochs, val_interval=1)
 randomness = dict(seed=2026, deterministic=True)
 env_cfg = dict(cudnn_benchmark=False)
 train_batch_size = 32

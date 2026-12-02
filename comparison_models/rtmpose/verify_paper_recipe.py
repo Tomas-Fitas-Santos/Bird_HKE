@@ -89,7 +89,7 @@ def check_values(up, ours) -> None:
          ours.param_scheduler[1].T_max / ours.train_cfg.max_epochs),
         ("cosine convert_to_iter_based", up.param_scheduler[1].convert_to_iter_based,
          ours.param_scheduler[1].convert_to_iter_based),
-        ("val_interval", up.train_cfg.val_interval, ours.train_cfg.val_interval),
+
     ]
     mismatches = 0
     for name, upstream_value, our_value in rows:
@@ -101,6 +101,8 @@ def check_values(up, ours) -> None:
           f"ours={ours.train_batch_size * ours.optim_wrapper.accumulative_counts}")
     print(f"  (deviation)  backbone init    upstream=pretrained checkpoint  ours={ours.model.backbone.init_cfg!r}")
     print(f"  (deviation)  keypoints        upstream={up.model.head.out_channels}  ours={ours.model.head.out_channels}")
+    print(f"  (deviation)  validation interval upstream={up.train_cfg.val_interval}  ours={ours.train_cfg.val_interval}")
+    _require(ours.train_cfg.val_interval == 1, "All BirdGaze training must validate every epoch")
     _require(mismatches == 0, f"{mismatches} training-method values differ from the paper")
 
 

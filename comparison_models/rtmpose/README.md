@@ -17,7 +17,11 @@
 
 The unified comparison CLI supports all three scenarios. The historical instructions below document the original FD setup; do not use the historical branch pull commands for the definitive paper-based runs. Do not start training before GPU preflight passes.
 
-## Current unified workflow (Titan)
+## Validation policy
+
+New RTMPose runs validate every epoch (`val_interval=1`). The completed November 2026 experiments used `val_interval=10`; their saved configs and checkpoints remain unchanged. Do not resume a historical run with the revised configuration.
+
+## Historical unified workflow (Titan)
 
 Reuse the working RTMPose overlay environment, without rebuilding it.
 From the repository root on the integrated branch:
