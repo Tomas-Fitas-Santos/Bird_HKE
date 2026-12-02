@@ -1,5 +1,5 @@
-numpy==2.2.6
-opencv-python==4.12.0.88
+numpy==1.26.4
+opencv-python==4.11.0.86
 scipy==1.15.3
 tqdm==4.67.1
 Pillow==10.4.0
@@ -24,5 +24,5 @@ huggingface-hub==0.36.0
 tokenizers==0.22.2
 safetensors==0.7.0
 
-# Optional: if using Mamba models, install mamba-ssm separately for your platform
+# Install compiled Mamba/MMCV extensions using setup_linux_training_env.sh.
 # mamba-ssm==2.2.6.post3

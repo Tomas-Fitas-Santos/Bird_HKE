@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Install Bird_HKE's pinned Linux/CUDA training dependencies in a new Conda prefix.
-# Run from the repository root. Existing environments and training files are not changed.
+# Install or repair Bird_HKE's shared Linux/WSL Conda environment.
+# Run from the repository root. Existing compatible packages are reused; training files are never changed.
 set -Eeuo pipefail
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -19,9 +19,9 @@ repo_root="${BIRD_HKE_REPO:-$PWD}"
 [[ -f "$repo_root/requirements.txt" && -f "$repo_root/Bird_HKE/tools/train.py" ]] ||
     die 'Run from the Bird_HKE repository root, or set BIRD_HKE_REPO to it.'
 
-env_prefix="${BIRD_HKE_ENV_PREFIX:-$HOME/conda-envs/bird_hke-cu128}"
-[[ "$env_prefix" = /* ]] || die 'BIRD_HKE_ENV_PREFIX must be an absolute path.'
-[[ "$env_prefix" != / && "$env_prefix" != "$HOME" ]] || die 'Choose a dedicated environment directory.'
+env_name="${BIRD_HKE_ENV_NAME:-bird_hke-cu128}"
+env_prefix="${BIRD_HKE_ENV_PREFIX:-}"
+[[ "$env_name" =~ ^[a-zA-Z0-9._-]+$ && "$env_name" != base ]] || die "Choose a non-base Conda environment name."
 
 export PYTHONNOUSERSITE=1
 if [[ -n "${CONDA_EXE:-}" && -x "$CONDA_EXE" ]]; then
@@ -36,7 +36,35 @@ else
     die 'Conda was not found. Install Miniconda/Miniforge under your account, or set CONDA_EXE.'
 fi
 
+if [[ -z "$env_prefix" ]]; then
+    find_named_env() {
+        "$conda_bin" env list --json | python3 -c '
+import json, sys
+from pathlib import Path
+matches = [p for p in json.load(sys.stdin)["envs"] if Path(p).name == sys.argv[1]]
+if len(matches) > 1:
+    sys.exit("Duplicate environment name; specify BIRD_HKE_ENV_PREFIX.")
+print(matches[0] if matches else "")
+' "$env_name"
+    }
+    env_prefix="$(find_named_env)"
+    if [[ -z "$env_prefix" ]]; then
+        [[ "$mode" == install ]] || die "Environment not found: $env_name"
+        "$conda_bin" create --yes --name "$env_name" python=3.10 pip
+        env_prefix="$(find_named_env)"
+        [[ -n "$env_prefix" ]] || die "Created environment not found"
+    fi
+fi
+[[ "$env_prefix" = /* && "$env_prefix" != / && "$env_prefix" != "$HOME" ]] ||
+    die 'Choose a dedicated absolute environment prefix.'
+base_prefix="$("$conda_bin" info --base)"
+[[ "$(realpath -m "$env_prefix")" != "$(realpath -m "$base_prefix")" ]] || die "Do not modify Conda base."
+
 env_python() { "$env_prefix/bin/python" "$@"; }
+rtmpose_verify() {
+    PYTHONPATH="$repo_root/.external_pose_sources/rtmpose_birdgaze_overlay:$repo_root:$repo_root/.external_pose_sources/rtmpose" \
+        env_python "$repo_root/comparison_models/scripts/verify_unified_runtime.py" "$@"
+}
 
 verify_packages() {
     env_python - "$repo_root" <<'PY'
@@ -67,6 +95,7 @@ print("Python:", sys.executable)
 print("PyTorch:", torch.__version__, "CUDA runtime:", torch.version.cuda)
 print("Mamba:", metadata.version("mamba-ssm"), "Causal Conv1d:", metadata.version("causal-conv1d"))
 PY
+    rtmpose_verify
     env_python -m pip check
 }
 
@@ -88,20 +117,21 @@ PY
 if [[ "$mode" == --verify || "$mode" == --verify-gpu ]]; then
     [[ -x "$env_prefix/bin/python" ]] || die "Environment not found: $env_prefix"
     verify_packages
-    if [[ "$mode" == --verify-gpu ]]; then verify_gpu; fi
+    if [[ "$mode" == --verify-gpu ]]; then verify_gpu; rtmpose_verify --gpu; fi
     exit 0
 fi
 
 if [[ -e "$env_prefix" ]]; then
-    [[ -f "$env_prefix/.bird_hke_install_in_progress" ]] ||
-        die "Environment already exists: $env_prefix. Choose a new BIRD_HKE_ENV_PREFIX."
-    printf 'Resuming an interrupted Bird_HKE installation in %s\n' "$env_prefix"
+    [[ -d "$env_prefix/conda-meta" && -x "$env_prefix/bin/python" ]] ||
+        die "Existing path is not a Conda Python environment: $env_prefix"
+    printf 'Reusing existing Conda environment: %s\n' "$env_prefix"
 else
     mkdir -p "$(dirname "$env_prefix")"
     "$conda_bin" create --yes --prefix "$env_prefix" python=3.10 pip
-    touch "$env_prefix/.bird_hke_install_in_progress"
 fi
-
+env_python "$repo_root/comparison_models/scripts/check_unified_install.py"
+rm -f "$env_prefix/bird_hke_unified_env.json"
+touch "$env_prefix/.bird_hke_install_in_progress"
 printf 'Installing PyTorch 2.7.0 with CUDA 12.8 in %s\n' "$env_prefix"
 env_python -m pip install 'torch==2.7.0+cu128' 'torchvision==0.22.0+cu128' \
     'torchaudio==2.7.0+cu128' --index-url https://download.pytorch.org/whl/cu128
@@ -143,8 +173,25 @@ else
     mamba_source="https://github.com/state-spaces/mamba/releases/download/v2.2.6.post3/${mamba_name/+/%2B}#sha256=$mamba_sha"
 fi
 
-env_python -m pip install --no-deps "$conv_source" "$mamba_source"
+if env_python -c 'import importlib.metadata as m; import causal_conv1d_cuda, selective_scan_cuda; from mamba_ssm import Mamba; assert m.version("mamba-ssm").startswith("2.2.6.post3"); assert m.version("causal-conv1d").startswith("1.5.3.post1")'; then
+    echo "Compatible Mamba CUDA extensions already installed; keeping them."
+else
+    env_python -m pip install --no-deps --force-reinstall "$conv_source" "$mamba_source"
+fi
+
+# MMPose and the local MMCV extension use this same Python executable.
+bash "$repo_root/comparison_models/scripts/install_unified_rtmpose.sh" "$env_prefix" "$repo_root" "$conda_bin"
 verify_packages
+verify_gpu
+rtmpose_verify --gpu
+env_python - "$env_prefix" <<'PY'
+import json, sys
+from pathlib import Path
+Path(sys.argv[1], "bird_hke_unified_env.json").write_text(json.dumps({
+    "schema": 1, "profile": "bird_hke_all_models", "python": "3.10",
+    "torch": "2.7.0+cu128", "numpy": "1.26.4", "mmcv": "2.2.0"
+}, indent=2) + "\n")
+PY
 
 # Keep a package inventory outside the Git working tree for reporting.
 env_python -m pip freeze > "$env_prefix/bird_hke_pip_freeze.txt"
@@ -152,5 +199,5 @@ env_python -m pip freeze > "$env_prefix/bird_hke_pip_freeze.txt"
 rm "$env_prefix/.bird_hke_install_in_progress"
 printf '\nEnvironment ready: %s\n' "$env_prefix"
 printf 'In a GPU allocation run: bash setup_linux_training_env.sh --verify-gpu\n'
-printf 'To activate in an interactive shell: source "%s/bin/activate"\n' "$env_prefix"
+printf 'To activate in an interactive shell: conda activate "%s"\n' "$env_prefix"
 printf 'Then run the training protocol audit and a smoke test for each model.\n'

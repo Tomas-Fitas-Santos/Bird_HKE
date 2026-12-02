@@ -1,0 +1,15 @@
+# Dependencies of the pinned MMPose/RTMPose implementation qualified on Titan.
+# MMCV CUDA operators and pinned MMPose are installed by the setup script.
+mmengine==0.10.7
+xtcocotools==1.14.3
+Cython==3.0.12
+munkres==1.1.4
+yapf==0.40.1
+addict==2.4.0
+rich
+termcolor
+psutil
+packaging==25.0
+ninja==1.11.1.4
+setuptools<70
+wheel
