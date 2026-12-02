@@ -138,9 +138,9 @@ for spec in $ALL_SPECS; do
   case "$scenario" in FD|OS|CS) ;; *) die "unknown scenario $scenario" ;; esac
   if [ "$DRY_RUN" -eq 0 ]; then
     case "$model" in
-      rtmpose-m) [ -n "${RTMPOSE_ENV_PREFIX:-}" ] || die "RTMPOSE_ENV_PREFIX is not set" ;;
-      vitpose-b) [ -n "${VITPOSE_ENV_PREFIX:-}" ] || die "VITPOSE_ENV_PREFIX is not set" ;;
-      posebh-b)  [ -n "${POSEBH_ENV_PREFIX:-}" ]  || die "POSEBH_ENV_PREFIX is not set" ;;
+      rtmpose-m) [ -n "${RTMPOSE_ENV_PREFIX:-}" ] || "$PYTHON" -m comparison_models.common.unified_environment || die "Activate the verified unified Conda environment or set RTMPOSE_ENV_PREFIX" ;;
+      vitpose-b) [ -n "${VITPOSE_ENV_PREFIX:-}" ] || "$PYTHON" -m comparison_models.common.unified_environment || die "Activate the verified unified Conda environment or set VITPOSE_ENV_PREFIX" ;;
+      posebh-b)  [ -n "${POSEBH_ENV_PREFIX:-}" ]  || "$PYTHON" -m comparison_models.common.unified_environment || die "Activate the verified unified Conda environment or set POSEBH_ENV_PREFIX" ;;
     esac
     if run_done "$spec"; then
       echo "SKIP     $spec -- completed checkpoint already exists"

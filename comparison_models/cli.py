@@ -57,6 +57,10 @@ def interpreter_for(model: ComparisonModel) -> Path | None:
     ``ensure_isolated_runtime``.
     """
     current = Path(sys.executable)
+    from comparison_models.common.unified_environment import is_unified_environment
+    # Explicit model-specific overrides retain priority for historical runs.
+    if not os.environ.get(ENVIRONMENT_VARIABLES.get(model.model_id, "")) and is_unified_environment(Path(sys.prefix)):
+        return current
     if model.environment_marker in str(current).lower() or \
             model.environment_marker in str(current.resolve()).lower():
         return current

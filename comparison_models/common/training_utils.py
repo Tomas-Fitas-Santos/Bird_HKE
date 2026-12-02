@@ -44,14 +44,15 @@ def sha256(path: Path) -> str:
 
 
 def ensure_isolated_runtime(marker: str, documentation: str):
-    """Refuse to run inside the native Bird_HKE or another model's environment.
+    """Require a legacy model-specific environment or a verified shared Conda environment.
 
     ``marker`` is the substring that must appear in the interpreter path or
     environment prefix, e.g. ``vitpose`` or ``posebh``.
     """
     executable = str(Path(sys.executable).resolve()).lower()
     prefix = str(Path(sys.prefix).resolve()).lower()
-    if marker not in executable and marker not in prefix:
+    from comparison_models.common.unified_environment import is_unified_environment
+    if marker not in executable and marker not in prefix and not is_unified_environment(Path(sys.prefix)):
         raise RuntimeError(
             f"This model requires its own dedicated Python environment "
             f"containing '{marker}' in its path. See {documentation}; the "

@@ -102,27 +102,17 @@ This project was developed with Conda environments and validated on Linux-based 
 - Windows: use WSL (Windows Subsystem for Linux) as an alternative.
 - macOS: WSL is not available on macOS; Linux compatibility is not guaranteed.
 
-From the `GITHUB_REPO` root:
+From the repository root, with Conda and a CUDA-capable Linux/WSL GPU:
 
 ```bash
-conda create -n bird_hke python=3.10 -y
-conda activate bird_hke
-
-# Install PyTorch stack for your specific system/CUDA first.
-# Example for CUDA 12.8:
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128
-
-# Then install the remaining project dependencies.
-pip install -r requirements.txt
+bash setup_linux_training_env.sh
+conda activate bird_hke-cu128
+bash setup_linux_training_env.sh --verify-gpu
 ```
 
-Important compatibility note:
+This setup supports all nine architectures in one environment. It creates the named environment if absent, or repairs it in place if present. To choose another existing name use `BIRD_HKE_ENV_NAME=mamba` (or set `BIRD_HKE_ENV_PREFIX` for an explicit absolute path). It keeps compatible installed packages, refuses to replace an incompatible PyTorch/Python runtime, and uses the tested RTMPose NumPy 1.26.4 / OpenCV 4.11 ABI. For an existing NumPy 2 environment, explicitly set `BIRD_HKE_ALLOW_ABI_MIGRATION=1` to allow that required migration, or choose a fresh environment. Do not repair environments while training processes are active. It installs pinned Mamba CUDA wheels, pinned comparison source revisions, full MMCV 2.2.0 CUDA operators, MMEngine 0.10.7 and the RTMPose-only MMPose overlay. A CUDA 12.8 compiler and C++ toolchain are required if MMCV must be built; the script can install the CUDA toolkit through Conda. The setup verifies the CUDA runtime before registering the environment for the unified comparison CLI. No training data or checkpoints are changed.
 
-- PyTorch packages (`torch`, `torchvision`, `torchaudio`) are system-dependent (OS, CUDA, driver), so install them according to your platform.
-- `mamba-ssm` depends on the installed PyTorch version and CUDA toolchain, so install a compatible release for your environment.
-- [Mamba-SSM release list](https://github.com/state-spaces/mamba/releases)
-
-For Mamba-based models, install `mamba-ssm` after PyTorch is installed and verified.
+Historical isolated environments remain supported for reproducing historical runs. See [comparison_models/README.md](comparison_models/README.md).
 
 ## 2) Train a new model
 

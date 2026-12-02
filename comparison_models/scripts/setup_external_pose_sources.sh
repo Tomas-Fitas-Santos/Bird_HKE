@@ -15,7 +15,10 @@ fetch_source() {
     fi
     if [[ ! -d "$path/.git" ]]; then
         echo "Cloning $name..."
-        git clone --quiet "$url" "$path"
+        git init -q "$path"
+        git -C "$path" remote add origin "$url"
+        git -C "$path" fetch --quiet --depth=1 origin "$revision"
+        git -C "$path" -c advice.detachedHead=false checkout --quiet --detach FETCH_HEAD
     fi
     if [[ -n "$(git -C "$path" status --porcelain)" ]]; then
         echo "ERROR: $name has uncommitted edits; refusing to change checkout" >&2

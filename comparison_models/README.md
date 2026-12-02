@@ -2,18 +2,14 @@
 
 This package holds the **three external pose-estimation baselines** used to
 compare against the original Bird_HKE research models. It is deliberately a
-separate group: nothing here is imported by `Bird_HKE/`, and nothing in
-`Bird_HKE/` is imported at runtime by this package.
+separate group: trainers and checkpoint trees are separate, while video inference uses the common Bird_HKE pipeline.
 
 | Group | Location | Contents |
 |---|---|---|
 | Original research models | [`Bird_HKE/`](../Bird_HKE/) | HRNet, HR_Mamba, HR_MambaVision, HR_MambaViT, VHR_BirdPose (+ ViTPose variant), their uncertainty implementations, `experiments/*.yaml` configs and `trained_models/` |
 | External comparison models | `comparison_models/` | RTMPose-M, standard ViTPose-B, PoseBH-B (single-dataset adaptation) |
 
-The three comparison models share **data preprocessing only**. Each keeps its
-own architecture, its own trainer, its own isolated Python environment and its
-own checkpoint tree. They are never combined into one framework and never
-share an interpreter.
+The three comparison models keep their own architecture, trainer and checkpoint tree. The supported shared Conda runtime is created by `bash setup_linux_training_env.sh` at the repository root. The CLI accepts this verified runtime as well as legacy model-specific environments; model code and training outputs remain separate.
 
 ## Layout
 
@@ -92,7 +88,7 @@ python -m comparison_models.cli resume --model vitpose-b --scenario FD
   other subcommand.
 * The interpreter for each model comes from `VITPOSE_ENV_PREFIX`,
   `POSEBH_ENV_PREFIX` and `RTMPOSE_ENV_PREFIX`, falling back to the paths in
-  `registry.py`. The native `bird_hke-cu128` environment is never used.
+  `registry.py`. When no explicit override is set, a verified shared Conda environment is used.
 
 Per-model entry points remain available for debugging, e.g.
 `python -m comparison_models.vitpose.train --scenario FD --smoke-test`.
