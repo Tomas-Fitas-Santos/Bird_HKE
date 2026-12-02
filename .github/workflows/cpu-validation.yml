@@ -82,3 +82,5 @@ jobs:
 
       - name: Run external video inference adapter tests
         run: python -m unittest discover -s comparison_models/tests -t . -p 'test_external_video_inference.py' -v
+      - name: Run unified runtime and validation policy tests
+        run: python -m unittest comparison_models.tests.test_unified_environment -v

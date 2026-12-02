@@ -30,12 +30,10 @@ The repository is organised into two clearly separated groups.
 1. **Original Bird_HKE research models** - `Bird_HKE/`: HRNet, HR_Mamba,
    HR_MambaVision, HR_MambaViT and VHR-BirdPose, their uncertainty
    implementations, training protocol, `experiments/` YAML configs and
-   `trained_models/` layout. Nothing in this group imports the second group.
+   `trained_models/` layout. Native training remains independent of the comparison trainers.
 2. **External comparison models** - [`comparison_models/`](comparison_models/):
    RTMPose-M, standard ViTPose-B and PoseBH-B (single-dataset adaptation). They
-   share only the BirdGaze preprocessing, keep independent implementations,
-   isolated environments and separate checkpoints, and nothing in this group
-   imports the research package at runtime.
+   share the BirdGaze preprocessing and evaluation pipeline, keep independent trainers and separate checkpoints, and can use one verified Conda environment.
 
 ```bash
 python -m comparison_models.cli list          # the three models, envs, outputs

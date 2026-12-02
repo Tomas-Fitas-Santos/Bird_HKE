@@ -55,8 +55,8 @@ def ensure_isolated_runtime(marker: str, documentation: str):
     if marker not in executable and marker not in prefix and not is_unified_environment(Path(sys.prefix)):
         raise RuntimeError(
             f"This model requires its own dedicated Python environment "
-            f"containing '{marker}' in its path. See {documentation}; the "
-            "native Bird_HKE environment is forbidden.")
+            f"containing '{marker}' in its path, or a verified shared Conda environment. "
+            f"See {documentation} and the root setup_linux_training_env.sh.")
     if not torch.cuda.is_available() or torch.cuda.device_count() != 1:
         raise RuntimeError(
             "Require exactly one visible CUDA GPU (set CUDA_VISIBLE_DEVICES)")

@@ -2,8 +2,7 @@
 
 These are stdlib/CPU-only checks. They exist so that a future refactor cannot
 silently re-couple the native Bird_HKE research models with the external
-comparison models, or point a comparison model at a shared environment or a
-shared checkpoint directory.
+comparison trainers, or point different experiments at shared checkpoint directories. A verified shared environment is now supported.
 """
 from __future__ import annotations
 
@@ -50,12 +49,12 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(set(COMPARISON_MODELS.ids()),
                          {"rtmpose-m", "vitpose-b", "posebh-b"})
 
-    def test_models_use_distinct_environments(self):
+    def test_legacy_model_environment_hints_remain_distinct(self):
         environments = {m.environment_hint for m in COMPARISON_MODELS.models.values()}
         self.assertEqual(len(environments), 3, environments)
         for model in COMPARISON_MODELS.models.values():
             self.assertNotEqual(model.environment_hint, "")
-            # The native research environment must never be a comparison env.
+            # Keep the historical isolated interpreter hints for reproduction.
             self.assertNotIn("bird_hke-cu128", model.environment_hint)
             self.assertIn(model.environment_marker,
                           model.environment_hint.lower().replace(
@@ -199,13 +198,14 @@ class IsolationTests(unittest.TestCase):
                 offenders.append(str(path.relative_to(REPO)))
         self.assertEqual(offenders, [])
 
-    def test_native_research_package_never_imports_comparison_models(self):
+    def test_native_research_imports_comparison_models_only_via_video_adapter(self):
         offenders = []
         for path in (REPO / "Bird_HKE").rglob("*.py"):
             if "__pycache__" in path.parts:
                 continue
             if "comparison_models" in imported_root_modules(path):
-                offenders.append(str(path.relative_to(REPO)))
+                if path.relative_to(REPO).as_posix() != "Bird_HKE/tools/external_video_inference.py":
+                    offenders.append(str(path.relative_to(REPO)))
         self.assertEqual(offenders, [])
 
 

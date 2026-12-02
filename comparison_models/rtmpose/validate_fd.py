@@ -36,6 +36,8 @@ def build_cfg(root):
         raise RuntimeError("Expected effective batch 64 on one GPU")
     if cfg.train_cfg.max_epochs != 100:
         raise RuntimeError("Expected a 100-epoch run")
+    if cfg.train_cfg.val_interval != 1:
+        raise RuntimeError("New BirdGaze training must validate after every epoch")
     # The actual Runner constructs val_evaluator before epoch 1. Guard that
     # train-only setup here so inherited AP-10K ann_file keys cannot survive.
     from mmpose.registry import METRICS

@@ -58,5 +58,24 @@ fi
 
 # Editable package supplies metadata. The CLI explicitly selects the pinned
 # RTMPose-only overlay, avoiding the unrelated RTMO/MMDetection import.
-"$PY" -m pip install --no-deps --no-build-isolation -e "$ROOT/.external_pose_sources/rtmpose"
+if "$PY" - "$ROOT/.external_pose_sources/rtmpose" <<'PY'
+from importlib.metadata import distribution
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+import json
+import sys
+try:
+    d = distribution("mmpose")
+    info = json.loads(d.read_text("direct_url.json") or "{}")
+    assert info.get("dir_info", {}).get("editable") is True
+    assert Path(unquote(urlparse(info["url"]).path)).resolve() == Path(sys.argv[1]).resolve()
+    assert d.version == "1.3.2"
+except Exception:
+    sys.exit(1)
+PY
+then
+    echo "Pinned editable MMPose already installed; keeping it."
+else
+    "$PY" -m pip install --no-deps --no-build-isolation -e "$ROOT/.external_pose_sources/rtmpose"
+fi
 "$PY" "$ROOT/comparison_models/rtmpose/make_overlay.py"

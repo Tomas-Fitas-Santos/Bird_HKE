@@ -60,7 +60,7 @@ def main():
     # Same upstream architecture as the BirdGaze training config, without
     # dataset assertions or loading any trained weights.
     from mmengine.config import Config
-    from mmengine.registry import init_default_scope
+    from mmpose.utils import register_all_modules
     from mmpose.registry import MODELS
     path = ROOT / ".external_pose_sources/rtmpose/projects/rtmpose/rtmpose/animal_2d_keypoint/rtmpose-m_8xb64-210e_ap10k-256x256.py"
     conf = Config.fromfile(path).model
@@ -70,7 +70,7 @@ def main():
     conf.backbone.init_cfg = None
     conf.backbone.norm_cfg = dict(type="BN")
     conf.head.out_channels = 4
-    init_default_scope("mmpose")
+    register_all_modules(init_default_scope=True)
     model = MODELS.build(conf).to(device).eval()
     with torch.inference_mode():
         x, y = model(torch.zeros(1, 3, 256, 256, device=device), mode="tensor")
@@ -78,6 +78,40 @@ def main():
         assert torch.isfinite(x).all().item() and torch.isfinite(y).all().item()
     torch.cuda.synchronize(device)
     print("RTMPose-M SimCC CUDA forward: PASS on", torch.cuda.get_device_name(0))
+    del model, x, y
+    gc.collect()
+    torch.cuda.empty_cache()
+    verify_native(device)
+
+
+def verify_native(device):
+    import torch
+    from types import SimpleNamespace
+    sys.path.insert(0, str(ROOT / "Bird_HKE"))
+    from lib.config.default import _C, update_config
+    from models import get_pose_net
+    from model_paths import NATIVE_CONFIG_STEMS
+    seen = set()
+    for path in sorted((ROOT / "Bird_HKE/experiments").glob("*/*.yaml")):
+        name = NATIVE_CONFIG_STEMS.get(path.stem)
+        if not name or "OS" not in path.stem.split("_"):
+            continue
+        config = _C.clone()
+        update_config(config, SimpleNamespace(cfg=str(path), opts=[], modelDir="", logDir=""))
+        model = get_pose_net(config, is_train=False).to(device).eval()
+        w, h = config.MODEL.IMAGE_SIZE
+        with torch.inference_mode():
+            output = model(torch.zeros(1, 3, h, w, device=device))
+            maps = output["location_logits"] if isinstance(output, dict) else output
+            assert tuple(maps.shape[:2]) == (1, 4)
+            assert maps.ndim == 4 and torch.isfinite(maps).all().item()
+        torch.cuda.synchronize(device)
+        print(name, "CUDA forward: PASS")
+        seen.add(name)
+        del model, maps, output
+        gc.collect()
+        torch.cuda.empty_cache()
+    assert seen == set(NATIVE_CONFIG_STEMS.values()), f"Missing native model smoke tests: {seen}"
 
 
 if __name__ == "__main__":

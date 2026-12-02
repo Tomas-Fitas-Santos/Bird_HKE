@@ -15,7 +15,7 @@ esac
 [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] ||
     die 'The pinned CUDA wheels require Linux x86_64.'
 
-repo_root="${BIRD_HKE_REPO:-$PWD}"
+repo_root="$(realpath "${BIRD_HKE_REPO:-$PWD}")"
 [[ -f "$repo_root/requirements.txt" && -f "$repo_root/Bird_HKE/tools/train.py" ]] ||
     die 'Run from the Bird_HKE repository root, or set BIRD_HKE_REPO to it.'
 
@@ -130,6 +130,7 @@ else
     "$conda_bin" create --yes --prefix "$env_prefix" python=3.10 pip
 fi
 env_python "$repo_root/comparison_models/scripts/check_unified_install.py"
+export PATH="$env_prefix/bin:$PATH"
 rm -f "$env_prefix/bird_hke_unified_env.json"
 touch "$env_prefix/.bird_hke_install_in_progress"
 printf 'Installing PyTorch 2.7.0 with CUDA 12.8 in %s\n' "$env_prefix"
@@ -198,6 +199,6 @@ env_python -m pip freeze > "$env_prefix/bird_hke_pip_freeze.txt"
 "$conda_bin" list -p "$env_prefix" --explicit > "$env_prefix/bird_hke_conda_explicit.txt"
 rm "$env_prefix/.bird_hke_install_in_progress"
 printf '\nEnvironment ready: %s\n' "$env_prefix"
-printf 'In a GPU allocation run: bash setup_linux_training_env.sh --verify-gpu\n'
+printf 'Repeat with the same environment name/prefix and --verify-gpu for a read-only runtime check.\n'
 printf 'To activate in an interactive shell: conda activate "%s"\n' "$env_prefix"
 printf 'Then run the training protocol audit and a smoke test for each model.\n'
