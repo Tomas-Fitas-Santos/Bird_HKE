@@ -122,7 +122,7 @@ def main():
     box = [(w * 0.1, h * 0.1), (w * 0.9, h * 0.9)]
     configs = []
     additions = []
-    for model in EXTERNAL_VIDEO_MODELS:
+    for model in ("vitpose-b", "posebh-b"):
         for scenario in ("OS", "CS", "FD"):
             folder = run_directory(model, scenario)
             best, final = folder / "model_best.pth", folder / "final_model.pth"
@@ -177,7 +177,7 @@ def main():
                 del instance, state
                 gc.collect()
                 torch.cuda.empty_cache()
-    external_names = set(EXTERNAL_VIDEO_MODELS)
+    external_names = {"vitpose-b", "posebh-b"}
     records = [r for r in records if r["model"] not in external_names] + additions
     existing = [path for path in run["configs"] if Path(path).stem not in
                 {Path(config).stem for config in configs}]
