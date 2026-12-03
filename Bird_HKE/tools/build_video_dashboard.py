@@ -61,7 +61,7 @@ METRICS = (
     ("PCK@0.03_occluded_mean", "PCK@0.03 occluded", "%", "higher"),
     ("PCK@0.05_visible_mean", "PCK@0.05 visible", "%", "higher"),
     ("PCK@0.05_occluded_mean", "PCK@0.05 occluded", "%", "higher"),
-    ("normalized_jitter", "Normalized jitter", "ratio", "lower"),
+    ("normalized_jitter", "Normalized jitter (see metric provenance)", "ratio", "lower"),
     ("velocity_error", "Velocity error", "px/s", "lower"),
     ("acceleration_error", "Acceleration error", "px/s²", "lower"),
     ("PCK_AUC", "PCK AUC (0.01–0.20)", "area", "higher"),
@@ -219,7 +219,7 @@ def build_index(batch: Path, browser_video: bool = False) -> dict:
     reports = [{"label": name, "url": relative_url(batch / name, batch)}
                for name in ("run_results_summary.csv", "run_results_average.csv",
                             "hypothesis_OS_vs_CS.csv", "hypothesis_FD_HRNet.csv",
-                            "video_manifest.json", "launcher.log")
+                            "video_manifest.json", "jitter_recalculation_manifest.json", "jitter_epsilon_sensitivity.csv", "launcher.log")
                if available(batch / name)]
     return {"videos": videos, "records": records, "reports": reports, "batch": batch.name, "metrics": METRICS}
 

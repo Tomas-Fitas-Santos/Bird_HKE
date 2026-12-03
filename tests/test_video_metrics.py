@@ -48,6 +48,23 @@ class VideoMetricsTests(unittest.TestCase):
         self.assertTrue(np.isnan(metrics['acceleration_error']))
         self.assertEqual(metrics['prediction_coverage'], 0.)
 
+    def test_jitter_epsilon_one_and_ground_truth_independence(self):
+        pred = np.repeat(np.array([[[10., 10.]], [[10.25, 10.]], [[10., 10.]]]), 4, axis=1)
+        a = _temporal_metrics(pred, None, .04)
+        b = _temporal_metrics(pred, np.zeros_like(pred), .04, np.zeros((3,4)))
+        old = _temporal_metrics(pred, None, .04, jitter_epsilon=1e-6)
+        self.assertAlmostEqual(a['normalized_jitter'], .5)
+        self.assertEqual(a['normalized_jitter_epsilon_px'], 1.)
+        self.assertEqual(a['jitter_samples'], 4)
+        self.assertEqual(a['normalized_jitter'], b['normalized_jitter'])
+        self.assertAlmostEqual(old['normalized_jitter'], 500000.)
+        with self.assertRaises(ValueError):
+            _temporal_metrics(pred, None, .04, jitter_epsilon=0)
+
+    def test_constant_velocity_has_zero_jitter(self):
+        pred = np.repeat(np.array([[[10.,10.]],[[12.,10.]],[[14.,10.]]]),4,axis=1)
+        self.assertEqual(_temporal_metrics(pred,None,.04)['normalized_jitter'],0.)
+
     def test_unavailable_gt_and_frame_mismatch(self):
         pred = np.ones((3,4,2))
         metrics = _temporal_metrics(pred, None, .04)

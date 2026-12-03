@@ -8,6 +8,9 @@ import math
 import matplotlib.pyplot as plt
 from pathlib import Path
 
+# Pixel-scale stabilization of the ground-truth-independent jitter metric.
+NORMALIZED_JITTER_EPSILON_PX = 1.0
+
 
 def evaluate_poses(poses_initial, poses_final, gt_annotations, results_dir, fps=None, has_final=True, pred_bboxes=None):
     """
@@ -63,7 +66,7 @@ def evaluate_jitter_only(poses_initial, poses_final, results_dir, fps=None, has_
     initial_dir = Path(results_dir) / 'initial'
     initial_dir.mkdir(parents=True, exist_ok=True)
     initial_temporal = _temporal_metrics(pred_initial, None, dt)
-    metrics['initial'] = {k: initial_temporal[k] for k in ('normalized_jitter', 'prediction_coverage', 'jitter_samples')}
+    metrics['initial'] = {k: initial_temporal[k] for k in ('normalized_jitter', 'normalized_jitter_epsilon_px', 'prediction_coverage', 'jitter_samples')}
     save_metrics(metrics['initial'], initial_dir, 'Initial')
 
     if has_final and poses_final is not None:
@@ -71,7 +74,7 @@ def evaluate_jitter_only(poses_initial, poses_final, results_dir, fps=None, has_
         final_dir.mkdir(parents=True, exist_ok=True)
         pred_final = np.asarray(poses_final, dtype=float)
         final_temporal = _temporal_metrics(pred_final, None, dt)
-        metrics['final'] = {k: final_temporal[k] for k in ('normalized_jitter', 'prediction_coverage', 'jitter_samples')}
+        metrics['final'] = {k: final_temporal[k] for k in ('normalized_jitter', 'normalized_jitter_epsilon_px', 'prediction_coverage', 'jitter_samples')}
         save_metrics(metrics['final'], final_dir, 'Final')
 
     return metrics
@@ -399,9 +402,12 @@ def _collect_gt_sequences(gt_annotations, max_len):
     return np.array(gt_seq), np.array(gt_vis_seq)
 
 
-def _temporal_metrics(pred_seq, gt_seq, dt, vis_seq=None):
+def _temporal_metrics(pred_seq, gt_seq, dt, vis_seq=None, *, jitter_epsilon=NORMALIZED_JITTER_EPSILON_PX):
     """Jitter on valid predictions; GT derivative errors on visible valid joints."""
+    if not np.isfinite(jitter_epsilon) or jitter_epsilon <= 0:
+        raise ValueError('Jitter epsilon must be positive and finite')
     metrics = {
+        'normalized_jitter_epsilon_px': float(jitter_epsilon),
         'normalized_jitter': float('nan'),
         'velocity_error': float('nan'),
         'acceleration_error': float('nan'),
@@ -422,7 +428,7 @@ def _temporal_metrics(pred_seq, gt_seq, dt, vis_seq=None):
         # by GT visibility: this is a GT-independent descriptor.
         accel = pred_seq[2:] - 2 * pred_seq[1:-1] + pred_seq[:-2]
         span = pred_seq[2:] - pred_seq[:-2]
-        nj = np.linalg.norm(accel, axis=2) / (np.linalg.norm(span, axis=2) / 2.0 + 1e-6)
+        nj = np.linalg.norm(accel, axis=2) / (np.linalg.norm(span, axis=2) / 2.0 + jitter_epsilon)
         mask = pred_valid[2:] & pred_valid[1:-1] & pred_valid[:-2]
         metrics['jitter_samples'] = int(mask.sum())
         metrics['normalized_jitter'] = _masked_mean(nj, mask)
