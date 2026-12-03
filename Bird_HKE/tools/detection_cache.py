@@ -61,6 +61,28 @@ def load_cache(path, expected, frame_count=None, fps=None):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if data["identity"] != expected:
         raise ValueError(f"Stale detection cache: {path}. Use a fresh batch for changed inputs/settings.")
+    return _validate_cache_data(data, path, frame_count, fps)
+
+
+def load_frozen_cache(path, video, expected_sha256, frame_count=None, fps=None):
+    """Replay an explicitly pinned historical cache, without regenerating detections.
+
+    Callers must establish its provenance before pinning the hash. The default
+    load_cache path continues to require exact current detector identity.
+    """
+    raw = Path(path).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected_sha256:
+        raise ValueError(f"Frozen detection cache bytes changed: {path}")
+    data = json.loads(raw)
+    ident = data["identity"]
+    if ident.get("schema_version") != 1 or ident.get("video_sha256") != file_sha256(video):
+        raise ValueError(f"Frozen detection cache video identity mismatch: {path}")
+    if not isinstance(ident.get("detector"), dict):
+        raise ValueError(f"Missing original detector provenance: {path}")
+    return _validate_cache_data(data, path, frame_count, fps)
+
+
+def _validate_cache_data(data, path, frame_count=None, fps=None):
     count = data["frame_count"]
     rate = float(data["fps"])
     if not isinstance(count, int) or count <= 0 or not math.isfinite(rate) or rate <= 0:

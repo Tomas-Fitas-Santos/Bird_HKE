@@ -132,6 +132,47 @@ def prepare_one(batch,model,scenario,stem,detector,frame):
              "preprocessing":"detector_source_crop_mmpose_RGB_1.25_padding"})}
 
 
+def verify_historical_detections(batch, prior, videos, vm, current_config):
+    """Prove that the frozen boxes equal those consumed by all 115 old runs."""
+    from tools.detection_cache import load_frozen_cache, detector_settings, identity
+    cfg = _C.clone()
+    update_config(cfg, SimpleNamespace(cfg=current_config, opts=[], modelDir="", logDir=""))
+    current = detector_settings(cfg)
+    verified = {}
+    audit = []
+    for v in videos:
+        name = Path(v["video"]).stem
+        path = batch/"shared_detections"/name/"detections.json"
+        m = next(x for x in vm if x["alias"] == v["video"])
+        digest = sha256(path)
+        boxes = load_frozen_cache(path, v["video"], digest, m["frames"], m["fps"])
+        expected = np.asarray([np.asarray(b[0], dtype=np.float64).reshape(2,2)
+                               if b else [[-1.,-1.],[-1.,-1.]] for b in boxes], dtype=np.float64)
+        for config in prior:
+            saved = Path(_get_output_dir_from_yaml(config))/name/"pose_coordinates.npz"
+            with np.load(saved, allow_pickle=False) as result:
+                if not np.array_equal(result["bboxes"], expected):
+                    raise ValueError(f"Historical detection boxes differ: {saved}")
+                if not np.isclose(float(result["fps"]), m["fps"], rtol=1e-6, atol=1e-6):
+                    raise ValueError(f"Historical FPS differs: {saved}")
+        original = json.loads(path.read_text(encoding="utf-8"))["identity"]
+        if sha256(path) != digest:
+            raise ValueError(f"Detection cache changed during audit: {path}")
+        differences = {k: {"original":original["detector"].get(k),"current":current.get(k)}
+                       for k in sorted(set(original["detector"]) | set(current))
+                       if original["detector"].get(k) != current.get(k)}
+        verified[name] = digest
+        audit.append({"video":name,"cache":str(path),"sha256":digest,
+                      "historical_identity":original,"current_identity":identity(v["video"],current),
+                      "detector_identity_differences":differences,
+                      "matched_previous_runs":len(prior),"frame_count":m["frames"],"fps":m["fps"]})
+        print(f"PASS frozen cache: {name} | exact boxes match all {len(prior)} previous runs | "
+              f"identity differences: {json.dumps(differences,sort_keys=True)}",flush=True)
+    atomic_json(batch/"historical_detection_replay.json",{"mode":"frozen_original_detections",
+                "verified_previous_runs":len(prior)*len(videos),"videos":audit})
+    return verified
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--batch",required=True,type=Path)
@@ -187,6 +228,7 @@ def main():
         if old and old[0]["original_sha256"]!=record["original_sha256"]:
             raise ValueError("Checkpoint changed after prior preflight")
         records=[r for r in records if (r["model"],r["scenario"])!=(model,scenario)]+[record]
+    frozen = verify_historical_detections(batch, prior, videos, vm, added[0])
     run["configs"]=prior+added
     atomic_json(manifest_path,records)
     atomic_json(run_path,run)
@@ -208,7 +250,8 @@ def main():
         cmd=[sys.executable,"Bird_HKE/main.py","--cfg",c,"--video",v["video"],
              "--gt",v["gt"],"--bbox-expand",str(v.get("bbox_expand",1.0)),
              "--filter_type",run.get("filter_type","one_euro"),*flags,
-             "--detection-cache",str(batch/"shared_detections"/key[1]/"detections.json")]
+             "--detection-cache",str(batch/"shared_detections"/key[1]/"detections.json"),
+             "--frozen-detection-sha256",frozen[key[1]]]
         print(f"RUN {key}",flush=True)
         subprocess.run(cmd,cwd=ROOT,check=True)
         row=_collect_run_results(c,v,flags)

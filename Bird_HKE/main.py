@@ -175,10 +175,16 @@ class BirdPoseEstimationPipeline:
         # Step 1: Object Detection
         bboxes = None
         if self.args.detection_cache:
-            from tools.detection_cache import detector_settings, identity, load_cache
-            bboxes = load_cache(self.args.detection_cache,
-                                identity(self.args.video, detector_settings(cfg)),
-                                frame_count=len(frames), fps=fps)
+            from tools.detection_cache import detector_settings, identity, load_cache, load_frozen_cache
+            if self.args.frozen_detection_sha256:
+                bboxes = load_frozen_cache(self.args.detection_cache, self.args.video,
+                                           self.args.frozen_detection_sha256,
+                                           frame_count=len(frames), fps=fps)
+                print("Replaying explicitly verified historical detection cache")
+            else:
+                bboxes = load_cache(self.args.detection_cache,
+                                    identity(self.args.video, detector_settings(cfg)),
+                                    frame_count=len(frames), fps=fps)
             print(f'Using shared detections: {self.args.detection_cache}')
         elif self.args.write_obj:
             detector = BirdDetector(self.yolo_model, self.results_dir)
@@ -433,6 +439,8 @@ def parse_args():
                        help='Path to ground truth annotations (optional)')
     parser.add_argument('--detection-cache', type=str, default=None,
                        help='Reuse validated shared filtered detections without running YOLO')
+    parser.add_argument('--frozen-detection-sha256', default=None,
+                       help='Replay a historically verified cache pinned by its exact file hash')
     parser.add_argument('--write_obj', action='store_true',
                        help='Enable object detection and save results')
     parser.add_argument('--write_pose', action='store_true',
@@ -453,6 +461,8 @@ def parse_args():
                        help='Modify config options from command line')
     
     args = parser.parse_args()
+    if args.frozen_detection_sha256 and not args.detection_cache:
+        parser.error("--frozen-detection-sha256 requires --detection-cache")
 
     # Required by supporting codebase
     args.modelDir = ''
