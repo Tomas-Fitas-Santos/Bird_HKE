@@ -67,6 +67,78 @@ def validate_row(row,cfg,vid):
         raise ValueError(f"Missing coordinates {p}")
 
 
+def migrate_row(row, cfg, vid, flags):
+    """Populate only absent columns; retain all previously registered values."""
+    unknown = set(row) - set(_SUMMARY_KEYS)
+    if unknown:
+        raise ValueError(f"Unknown existing summary columns: {unknown}")
+    missing = set(_SUMMARY_KEYS) - set(row)
+    if missing:
+        recovered = _collect_run_results(cfg, vid, flags)
+        for name in missing:
+            row[name] = recovered[name]
+    return row
+
+
+def verified_output_row(cfg, vid, flags, cache, digest, manifest):
+    """Check artifacts and frozen boxes before accepting a completed output."""
+    from tools.detection_cache import load_frozen_cache
+    import math
+    folder = Path(_get_output_dir_from_yaml(cfg))/Path(vid["video"]).stem
+    row = _collect_run_results(cfg, vid, flags)
+    validate_row(row, cfg, vid)
+    for name in ("initial_prediction_coverage", "final_prediction_coverage",
+                 "initial_PCK@0.01_mean", "final_PCK@0.01_mean"):
+        if not math.isfinite(float(row[name])):
+            raise ValueError(f"Missing metric {name}: {folder}")
+    boxes = load_frozen_cache(cache, vid["video"], digest, manifest["frames"], manifest["fps"])
+    expected = np.asarray([np.asarray(b[0], dtype=np.float64).reshape(2, 2)
+                           if b else [[-1., -1.], [-1., -1.]] for b in boxes])
+    with np.load(folder/"pose_coordinates.npz", allow_pickle=False) as data:
+        if not np.array_equal(data["bboxes"], expected):
+            raise ValueError(f"Frozen boxes differ: {folder}")
+        if not np.isclose(float(data["fps"]), manifest["fps"], rtol=1e-6, atol=1e-6):
+            raise ValueError(f"FPS differs: {folder}")
+        for phase in ("initial", "final"):
+            if data[phase].shape != (manifest["frames"], 4, 2):
+                raise ValueError(f"Pose shape differs: {folder}/{phase}")
+    for phase in ("initial", "final"):
+        cap = cv2.VideoCapture(str(folder/phase/"head_pose_estimation.mp4"))
+        try:
+            if not cap.isOpened() or int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) != manifest["frames"]:
+                raise ValueError(f"Video frame count differs: {folder}/{phase}")
+            if not cap.read()[0]:
+                raise ValueError(f"Unreadable video: {folder}/{phase}")
+        finally:
+            cap.release()
+    return row
+
+
+def receipt_identity(cfg, vid, flags, digest, filter_type, record):
+    return {"config_sha256": sha256(cfg), "video_sha256": sha256(vid["video"]),
+            "gt_sha256": sha256(vid["gt"]), "detection_sha256": digest,
+            "checkpoint_sha256": record["original_sha256"], "flags": flags,
+            "filter_type": filter_type, "bbox_expand": vid.get("bbox_expand", 1.0)}
+
+
+def logged_completion(log, key, out, record):
+    """Explicit legacy recovery: require the last matching run to finish."""
+    if not log.is_file():
+        return False
+    lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    start = [i for i, line in enumerate(lines) if line.strip() == f"RUN {key}"]
+    if not start:
+        return False
+    block = []
+    for line in lines[start[-1]+1:]:
+        if line.startswith("RUN "):
+            break
+        block.append(line.strip())
+    return (f"Pipeline complete! Results saved to: {out}" in block
+            and f"Loading model from {record['inference_checkpoint']}" in block
+            and "Replaying explicitly verified historical detection cache" in block)
+
+
 def prepare_one(batch,model,scenario,stem,detector,frame):
     folder=run_directory(model,scenario)
     native=model=="hr-mambavision"
@@ -177,6 +249,8 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--batch",required=True,type=Path)
     parser.add_argument("--prepare-only",action="store_true")
+    parser.add_argument("--recover-logged-run", action="store_true",
+                        help="Recover the known completed HR-MambaVision FD ColumbaPalumbus run from its launcher log")
     args=parser.parse_args()
     batch=args.batch.resolve()
     run_path=batch/"run_config.json"
@@ -236,6 +310,14 @@ def main():
         print("READY: all four missing checkpoints passed GPU preflight")
         return
     flags=run.get("flags",[])
+    filter_type=run.get("filter_type","one_euro")
+    config_by_stem={Path(c).stem:c for c in run["configs"]}
+    video_by_stem={Path(v["video"]).stem:v for v in videos}
+    for key,row in keyed.items():
+        migrate_row(row, config_by_stem[key[0]], video_by_stem[key[1]], flags)
+    atomic_csv(summary_path,list(keyed.values()))
+    records_by_stem={stem:next(r for r in records if (r["model"],r["scenario"])==(model,scenario))
+                     for model,scenario,stem in MISSING}
     for c,v in itertools.product(added,videos):
         key=(Path(c).stem,Path(v["video"]).stem)
         if key in keyed and "[FAILED]" not in keyed[key]["flags"]:
@@ -243,6 +325,21 @@ def main():
             print(f"SKIP verified {key}",flush=True)
             continue
         out=Path(_get_output_dir_from_yaml(c))/key[1]
+        record=records_by_stem[key[0]]
+        cache=batch/"shared_detections"/key[1]/"detections.json"
+        m=next(x for x in vm if x["alias"]==v["video"])
+        identity=receipt_identity(c,v,flags,frozen[key[1]],filter_type,record)
+        receipt=out/"completion_receipt.json"
+        has_receipt=receipt.is_file() and json.loads(receipt.read_text())==identity
+        legacy=(args.recover_logged_run and key==("hr_mamba_vision_FD","ColumbaPalumbus")
+                and logged_completion(batch/"launcher_remaining_models.log",key,out,record))
+        if has_receipt or legacy:
+            row=verified_output_row(c,v,flags,cache,frozen[key[1]],m)
+            atomic_json(receipt,identity)
+            keyed[key]=row
+            atomic_csv(summary_path,list(keyed.values()))
+            print(f"RECOVERED {key} — {len(keyed)}/135 completed rows",flush=True)
+            continue
         if out.exists():
             # Never mistake an interrupted output for a successful run.
             import time
@@ -254,8 +351,8 @@ def main():
              "--frozen-detection-sha256",frozen[key[1]]]
         print(f"RUN {key}",flush=True)
         subprocess.run(cmd,cwd=ROOT,check=True)
-        row=_collect_run_results(c,v,flags)
-        validate_row(row,c,v)
+        row=verified_output_row(c,v,flags,cache,frozen[key[1]],m)
+        atomic_json(receipt,identity)
         keyed[key]=row
         atomic_csv(summary_path,list(keyed.values()))
         print(f"VERIFIED {len(keyed)}/135 completed rows",flush=True)
