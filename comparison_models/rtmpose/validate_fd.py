@@ -171,7 +171,12 @@ def check_gpu(cfg, collected):
     print(f"Deterministic cuBLAS CUDA matmul: PASS "
           f"CUBLAS_WORKSPACE_CONFIG={workspace}", flush=True)
     if torch.cuda.get_device_capability()[0] >= 10:
-        raise RuntimeError("This RTMPose-M single RTX 3090 configuration is not tested on Blackwell")
+        if os.environ.get("BIRD_HKE_ALLOW_BLACKWELL") != "1":
+            raise RuntimeError(
+                "Blackwell GPU detected. Set BIRD_HKE_ALLOW_BLACKWELL=1 "
+                "to explicitly allow the GPU training preflight."
+            )
+        print("Blackwell GPU preflight explicitly enabled.", flush=True)
     print("GPU:", torch.cuda.get_device_name(0), flush=True)
     model = MODELS.build(cfg.model)
     model.init_weights()
