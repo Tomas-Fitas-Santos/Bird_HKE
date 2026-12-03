@@ -34,6 +34,9 @@ _SUMMARY_KEYS = [
     'initial_PCK@0.05_mean', 'initial_PCK@0.05_visible', 'initial_PCK@0.05_occluded',
     'initial_PCK@0.05_threshold_px',
     'initial_normalized_jitter', 'initial_velocity_error', 'initial_acceleration_error',
+    'final_PCK@0.01_mean', 'final_prediction_coverage', 'final_NME_valid_predictions',
+    'final_PCK@0.03_mean', 'final_PCK@0.03_visible', 'final_PCK@0.03_occluded',
+    'final_PCK_AUC',
     'final_PCK@0.05_mean',   'final_PCK@0.05_visible',   'final_PCK@0.05_occluded',
     'final_PCK@0.05_threshold_px',
     'final_normalized_jitter', 'final_velocity_error',   'final_acceleration_error',
@@ -150,7 +153,7 @@ def _write_summary(summary_path, rows):
     """Write (or overwrite) the CSV summary file with all collected rows."""
     try:
         with open(summary_path, 'w', newline='', encoding='utf-8') as f:
-            writer = csv.DictWriter(f, fieldnames=_SUMMARY_KEYS, extrasaction='ignore')
+            writer = csv.DictWriter(f, fieldnames=_SUMMARY_KEYS, extrasaction='raise')
             writer.writeheader()
             writer.writerows(rows)
     except Exception as exc:
@@ -412,7 +415,7 @@ def _write_average_table(rows, path):
 
     try:
         with open(path, 'w', newline='', encoding='utf-8') as f:
-            writer = csv.DictWriter(f, fieldnames=header, extrasaction='ignore')
+            writer = csv.DictWriter(f, fieldnames=header, extrasaction='raise')
             writer.writeheader()
             writer.writerows(avg_rows)
         print(f"Average table saved to: {path}")
@@ -516,7 +519,7 @@ def _write_hypothesis_os_vs_cs(rows, path):
 
     try:
         with open(path, 'w', newline='', encoding='utf-8') as f:
-            writer = csv.DictWriter(f, fieldnames=header, extrasaction='ignore')
+            writer = csv.DictWriter(f, fieldnames=header, extrasaction='raise')
             writer.writeheader()
             writer.writerows(out_rows)
         print(f"Hypothesis OS vs CS table saved to: {path}")
@@ -586,7 +589,7 @@ def _write_hypothesis_fd_hrnet(rows, path):
 
     try:
         with open(path, 'w', newline='', encoding='utf-8') as f:
-            writer = csv.DictWriter(f, fieldnames=header, extrasaction='ignore')
+            writer = csv.DictWriter(f, fieldnames=header, extrasaction='raise')
             writer.writeheader()
             writer.writerows(out_rows)
         print(f"Hypothesis FD HRNet table saved to: {path}")
