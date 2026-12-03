@@ -108,7 +108,15 @@ conda activate bird_hke-cu128
 bash setup_linux_training_env.sh --verify-gpu
 ```
 
-This setup supports all nine architectures in one environment. It creates the named environment if absent, or repairs it in place if present. To choose another existing name use `BIRD_HKE_ENV_NAME=mamba` (or set `BIRD_HKE_ENV_PREFIX` for an explicit absolute path). It keeps compatible installed packages, refuses to replace an incompatible PyTorch/Python runtime, and uses the tested RTMPose NumPy 1.26.4 / OpenCV 4.11 ABI. For an existing NumPy 2 environment, explicitly set `BIRD_HKE_ALLOW_ABI_MIGRATION=1` to allow that required migration, or choose a fresh environment. Do not repair environments while training processes are active. It installs pinned Mamba CUDA wheels, pinned comparison source revisions, full MMCV 2.2.0 CUDA operators, MMEngine 0.10.7 and the RTMPose-only MMPose overlay. A CUDA 12.8 compiler and C++ toolchain are required if MMCV must be built; the script can install the CUDA toolkit through Conda. The setup verifies the CUDA runtime before registering the environment for the unified comparison CLI. No training data or checkpoints are changed.
+This setup supports all nine architectures in one environment. It creates the named environment if absent, or repairs it in place if present. To choose another existing name use `BIRD_HKE_ENV_NAME=mamba` (or set `BIRD_HKE_ENV_PREFIX` for an explicit absolute path). It keeps compatible installed packages, refuses to replace an incompatible PyTorch/Python runtime, and uses the tested RTMPose NumPy 1.26.4 / OpenCV 4.11 ABI. For an existing NumPy 2 environment, explicitly set `BIRD_HKE_ALLOW_ABI_MIGRATION=1` to allow that required migration, or choose a fresh environment. Do not repair environments while training processes are active. It installs pinned Mamba CUDA wheels, pinned comparison source revisions, full MMCV 2.2.0 CUDA operators, MMEngine 0.10.7 and the RTMPose-only MMPose overlay. A CUDA 12.8 compiler and C++ toolchain are required if MMCV must be built; on Linux the script can install the CUDA toolkit through Conda, but on WSL use the NVIDIA system CUDA 12.8 toolkit instead (see the notes below). The setup verifies the CUDA runtime before registering the environment for the unified comparison CLI. No training data or checkpoints are changed.
+
+### Unified runtime validation and WSL notes
+
+See [Unified runtime validation](comparison_models/UNIFIED_RUNTIME.md) for the
+validated dependency profile, WSL compiler setup, read-only smoke tests, the
+optional Blackwell RTMPose preflight, and the isolated Triton 3.3.1 Mamba2
+test. Do not reinstall a working environment solely to apply documentation
+or validation-script updates.
 
 Historical isolated environments remain supported for reproducing historical runs. See [comparison_models/README.md](comparison_models/README.md).
 
