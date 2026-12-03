@@ -15,7 +15,7 @@ from comparison_models.common.birdgaze.dataset import (
 )
 from comparison_models.common.birdgaze.geometry import clip_original_bbox
 
-EXTERNAL_VIDEO_MODELS = ("vitpose-b", "posebh-b")
+EXTERNAL_VIDEO_MODELS = ("vitpose-b", "posebh-b", "rtmpose-m")
 
 
 def build_external_model(name):
@@ -25,6 +25,9 @@ def build_external_model(name):
     if name == "posebh-b":
         from comparison_models.posebh.model import PoseBHBirdGazeB
         return PoseBHBirdGazeB()
+    if name == "rtmpose-m":
+        from tools.rtmpose_video import build_rtmpose
+        return build_rtmpose()
     raise ValueError(f"Unsupported external video model: {name}")
 
 
@@ -64,6 +67,9 @@ def prepare_crop(image, box, bbox_expand=1.0):
 
 
 def predict_external_pose(name, model, image, box, device, bbox_expand=1.0):
+    if name == "rtmpose-m":
+        from tools.rtmpose_video import predict_rtmpose
+        return predict_rtmpose(model, image, box, device, bbox_expand)
     tensor, center, scale, offset = prepare_crop(image, box, bbox_expand)
     with torch.inference_mode():
         heatmaps = validation_heatmaps(name, model(tensor.to(device))).float().cpu().numpy()

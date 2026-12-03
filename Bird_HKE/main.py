@@ -76,8 +76,12 @@ class BirdPoseEstimationPipeline:
         
         if cfg.TEST.POSE_MODEL_FILE:
             print(f'Loading model from {cfg.TEST.POSE_MODEL_FILE}')
-            state = torch.load(cfg.TEST.POSE_MODEL_FILE, map_location='cpu')
-            state = _remap_legacy_keys(state)
+            if cfg.MODEL.NAME == 'rtmpose-m':
+                from tools.rtmpose_video import load_rtmpose_state
+                state = load_rtmpose_state(cfg.TEST.POSE_MODEL_FILE)
+            else:
+                state = torch.load(cfg.TEST.POSE_MODEL_FILE, map_location='cpu')
+                state = _remap_legacy_keys(state)
             info = model.load_state_dict(state, strict=external)
             if info.missing_keys:
                 print(f'  WARNING – missing keys:    {info.missing_keys}')

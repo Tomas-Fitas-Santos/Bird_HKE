@@ -435,6 +435,8 @@ def _dataset_tag(config_name):
 def _model_family(config_name):
     """Extract a readable model family name from config stem."""
     name = config_name.lower()
+    if 'rtmpose' in name:
+        return 'RTMPose-M'
     if 'vitpose' in name:
         return 'ViTPose-B'
     if 'posebh' in name:
