@@ -14,7 +14,11 @@ sys.path.insert(0, str(ROOT / ".external_pose_sources/rtmpose_birdgaze_overlay")
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gpu", action="store_true")
+    parser.add_argument("--mamba2", action="store_true",
+                        help="Also test Mamba1/Mamba2 forward and backward; requires --gpu")
     args = parser.parse_args()
+    if args.mamba2 and not args.gpu:
+        parser.error("--mamba2 requires --gpu")
     import numpy as np
     import cv2
     import torch
@@ -41,6 +45,8 @@ def main():
         return
     assert torch.cuda.is_available()
     device = torch.device("cuda:0")
+    if args.mamba2:
+        verify_mamba(device)
     boxes = torch.tensor([[0., 0., 20., 20.], [1., 1., 21., 21.]], device=device)
     scores = torch.tensor([.9, .8], device=device)
     _, keep = nms(boxes, scores, .5)
@@ -73,7 +79,7 @@ def main():
     register_all_modules(init_default_scope=True)
     model = MODELS.build(conf).to(device).eval()
     with torch.inference_mode():
-        x, y = model(torch.zeros(1, 3, 256, 256, device=device), mode="tensor")
+        x, y = model(torch.zeros(1, 3, 256, 256, device=device), data_samples=None, mode="tensor")
         assert x.shape == y.shape == (1, 4, 512), (x.shape, y.shape)
         assert torch.isfinite(x).all().item() and torch.isfinite(y).all().item()
     torch.cuda.synchronize(device)
@@ -82,6 +88,26 @@ def main():
     gc.collect()
     torch.cuda.empty_cache()
     verify_native(device)
+
+
+def verify_mamba(device):
+    import torch
+    import triton
+    from mamba_ssm import Mamba, Mamba2
+
+    print("Triton:", triton.__version__, flush=True)
+    for cls in (Mamba, Mamba2):
+        model = cls(d_model=64).to(device)
+        x = torch.randn(2, 64, 64, device=device, requires_grad=True)
+        y = model(x)
+        assert torch.isfinite(y).all().item()
+        y.square().mean().backward()
+        torch.cuda.synchronize(device)
+        assert x.grad is not None and torch.isfinite(x.grad).all().item()
+        print(cls.__name__, "CUDA forward/backward: PASS", flush=True)
+        del model, x, y
+        gc.collect()
+        torch.cuda.empty_cache()
 
 
 def verify_native(device):
