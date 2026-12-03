@@ -174,7 +174,7 @@ else
     mamba_source="https://github.com/state-spaces/mamba/releases/download/v2.2.6.post3/${mamba_name/+/%2B}#sha256=$mamba_sha"
 fi
 
-if env_python -c 'import importlib.metadata as m; import causal_conv1d_cuda, selective_scan_cuda; from mamba_ssm import Mamba; assert m.version("mamba-ssm").startswith("2.2.6.post3"); assert m.version("causal-conv1d").startswith("1.5.3.post1")'; then
+if env_python -c 'import importlib.metadata as m; import torch; import causal_conv1d_cuda, selective_scan_cuda; from mamba_ssm import Mamba; assert m.version("mamba-ssm").startswith("2.2.6.post3"); assert m.version("causal-conv1d").startswith("1.5.3.post1")'; then
     echo "Compatible Mamba CUDA extensions already installed; keeping them."
 else
     env_python -m pip install --no-deps --force-reinstall "$conv_source" "$mamba_source"
