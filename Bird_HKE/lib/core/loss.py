@@ -194,7 +194,7 @@ class AuxiliaryPoseUncertaintyLoss(nn.Module):
 
 def build_pose_criterion(cfg):
     """Construct the criterion selected by the optional UQ configuration."""
-    if cfg.MODEL.STRUCTURED.ENABLED:
+    if getattr(getattr(getattr(cfg, 'MODEL', None), 'STRUCTURED', None), 'ENABLED', False):
         from .structured_loss import StructuredPoseLoss
         return StructuredPoseLoss(cfg)
     if bool(cfg.UNCERTAINTY.ENABLED):

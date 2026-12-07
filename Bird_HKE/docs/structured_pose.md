@@ -14,13 +14,15 @@ Raw first HRNet convolution is shared. The HRNet branch keeps original stage4
 high-resolution features. Pure Mamba CG/Sum use four directions, patch 4,
 depth 1, candidate dim 256. ViT keeps native 768-dimensional features,
 depth 2, 12 heads. Vision-T uses native final stage (stride 32 relative to
-the stem), not its historical projection or upsampling. Each branch has
+the stem, 640 channels at 4x4), not its historical projection or upsampling. Each branch has
 Conv3x3 to four maps, flatten, ScaleNorm, shared bias-free linear to 256.
 GAU follows the pinned RTMCCBlock self-attention path without position
 encoding or relative bias; 8 tokens for dual branches, 4 for the local
 control. Only first four output tokens enter the two 512-bin SimCC heads.
 Separate absolute (local) and signed pairwise (global) regression heads are
-training-only (514 and 512 params). No external pretrained weights or UQ.
+training-only (514 and 512 params). The video loader strips them after strict
+checkpoint loading; the training profiler reports total and deployment
+parameters separately. No external pretrained weights or UQ.
 
 ## Objectives
 
@@ -58,6 +60,9 @@ for variant in local cg sum vit vision; do
 done
 ```
 
+Use --diagnose-losses to measure the unweighted component gradients on
+the stem and the separate landmark projection weights (four real samples).
+These are diagnostic measurements, not automatic loss-weight selection.
 Smoke uses real FD samples, but disables cache and does not run full dataset
 validation or write production checkpoints. Inspect peak allocated/reserved
 memory and finite losses. Use --batch 16 on smaller GPUs, --precision fp32
@@ -75,8 +80,8 @@ checkpoint/resume and matched regular/EMA weight export. The structured
 video adapter supports RGB source-crop preprocessing and native SimCC TTA.
 Existing legacy inference code is intentionally not changed by this patch;
 its separately audited RGB/flip/decoding fixes need their own validated
-protocol. The existing model registry outside the native factory (batch
-video manifests/launchers) may need new entries before automatic sweeps.
-GPU smoke, full validation parity, loss calibration, training-only vs
-deployment parameter accounting and quantitative video evaluation are not
-certified by the CPU tests.
+protocol. The canonical path registry supports structured models without adding
+them to the historical nine-model sweeps. Batch video manifests/launchers
+still need explicit new entries before automatic sweeps.
+GPU smoke, full validation parity, loss calibration, and quantitative
+video evaluation are not certified by the CPU tests.

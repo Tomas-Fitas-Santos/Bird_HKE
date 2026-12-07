@@ -49,6 +49,7 @@ INCLUDED_OPERATIONS = (
     'transposed_convolution',
     'linear_projection',
     'attention_qk_av',
+    'gau_qk_av',
     'mamba_projection',
     'mamba_causal_convolution',
     'mamba_selective_scan',
@@ -166,6 +167,11 @@ class ModelComplexity:
     trainable_parameters: int
     uncertainty_parameters: int
     macs_by_operation: Mapping[str, int]
+    training_only_parameters: int = 0
+
+    @property
+    def deployment_parameters(self) -> int:
+        return self.total_parameters - self.training_only_parameters
 
     @property
     def non_trainable_parameters(self) -> int:
@@ -194,6 +200,8 @@ class ModelComplexity:
                 'trainable': self.trainable_parameters,
                 'non_trainable': self.non_trainable_parameters,
                 'uncertainty_head': self.uncertainty_parameters,
+                'training_only': self.training_only_parameters,
+                'deployment': self.deployment_parameters,
                 'total_millions': round(self.total_parameters / 1e6, 6),
                 'trainable_millions': round(
                     self.trainable_parameters / 1e6, 6
@@ -230,6 +238,8 @@ class ModelComplexity:
             f'({self.trainable_parameters / 1e6:.6f} M)',
             f'Non-trainable parameters: {self.non_trainable_parameters:,}',
             f'Uncertainty-head parameters: {self.uncertainty_parameters:,}',
+            f'Training-only parameters: {self.training_only_parameters:,}',
+            f'Deployment parameters: {self.deployment_parameters:,}',
             f'Inference compute: {self.gmacs:.6f} GMACs',
             f'Inference compute: {self.gflops:.6f} GFLOPs '
             '(multiply and add counted separately)',
@@ -411,6 +421,7 @@ def profile_model_complexity(
         trainable_parameters=int(trainable_parameters),
         uncertainty_parameters=int(uncertainty_parameters),
         macs_by_operation=dict(counts),
+        training_only_parameters=int(getattr(model, 'training_only_parameters', 0)),
     )
 
 

@@ -10,6 +10,7 @@ from models.structured_pose import StructuredHead
 from lib.core.structured_loss import (StructuredPoseLoss, average_simcc_flip,
                                       decode_simcc, gaussian_simcc, coordinates_to_source)
 from lib.config.default import _C
+from model_paths import resolve_config_path
 
 
 def criterion(variant='cg'):
@@ -98,3 +99,11 @@ def test_simcc_target_and_flip_decode():
     assert torch.equal(avg['simcc_x'], x) and torch.equal(avg['simcc_y'], y)
     source = coordinates_to_source(decoded, [[128,128]], [[1.28,1.28]], (256,256))
     assert torch.allclose(torch.from_numpy(source), xy, atol=1e-4)
+
+
+def test_structured_paths(tmp_path, monkeypatch):
+    monkeypatch.setenv('BIRD_HKE_TRAINED_MODELS_ROOT', str(tmp_path))
+    result = resolve_config_path(
+        'Bird_HKE/trained_models/HR-Mamba-CG-Structured/FD/seed_2026/model_best.pth',
+        seed=2027)
+    assert Path(result) == tmp_path / 'HR-Mamba-CG-Structured/FD/seed_2027/model_best.pth'

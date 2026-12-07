@@ -10,7 +10,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from ..utilities.transforms import transform_preds
+from lib.utilities.transforms import transform_preds
 
 
 def coordinate_mask(target, weight, image_size):

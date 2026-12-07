@@ -19,6 +19,20 @@ MODEL_FOLDERS = {
     "posebh-b": "External_Baselines/PoseBH-B",
     "rtmpose-m": "External_Baselines/RTMPose-M",
 }
+# Keep the original nine-model registry unchanged for historical sweeps.
+STRUCTURED_MODEL_FOLDERS = {
+    "hrnet-gau-simcc": "HRNet-GAU-SimCC",
+    "hr-mamba-cg-structured": "HR-Mamba-CG-Structured",
+    "hr-mamba-sum-structured": "HR-Mamba-Sum-Structured",
+    "hr-mambavit-structured": "HR-MambaViT-Structured",
+    "hr-mambavision-structured": "HR-MambaVision-Structured",
+}
+ALL_MODEL_FOLDERS = {**MODEL_FOLDERS, **STRUCTURED_MODEL_FOLDERS}
+STRUCTURED_CONFIG_STEMS = {
+    f"{variant}_{scenario}": model
+    for scenario in SCENARIOS
+    for variant, model in zip(("local", "cg", "sum", "vit", "vision"), STRUCTURED_MODEL_FOLDERS)
+}
 NATIVE_CONFIG_STEMS = {
     stem.format(scenario=scenario): model
     for scenario in SCENARIOS
@@ -42,7 +56,7 @@ def trained_models_root(repo_root: Path = REPO_ROOT) -> Path:
 
 def model_relative(model: str) -> Path:
     try:
-        return Path(MODEL_FOLDERS[model.lower()])
+        return Path(ALL_MODEL_FOLDERS[model.lower()])
     except KeyError:
         raise ValueError(f"Unknown model: {model!r}") from None
 
@@ -88,7 +102,7 @@ def resolve_config_path(value: str, seed: int = 2026,
     suffix = Path(*parts[2:])
     if parts[1] == "trained_models" and suffix == Path("YOLOv8Bird.pt"):
         return str(trained_models_root(repo_root) / suffix)
-    for model in MODEL_FOLDERS:
+    for model in ALL_MODEL_FOLDERS:
         folder = model_relative(model).parts
         tail = suffix.parts[len(folder):]
         if suffix.parts[:len(folder)] != folder or len(tail) < 2:
@@ -111,7 +125,7 @@ def resolve_config_path(value: str, seed: int = 2026,
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", choices=MODEL_FOLDERS)
+    parser.add_argument("--model", choices=ALL_MODEL_FOLDERS)
     parser.add_argument("--scenario", choices=SCENARIOS)
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--external-root", action="store_true")

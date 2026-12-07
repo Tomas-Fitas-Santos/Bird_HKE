@@ -82,15 +82,19 @@ class BirdPoseEstimationPipeline:
             else:
                 state = torch.load(cfg.TEST.POSE_MODEL_FILE, map_location='cpu')
                 state = _remap_legacy_keys(state)
-            info = model.load_state_dict(state, strict=external)
+            structured = cfg.MODEL.STRUCTURED.ENABLED
+            info = model.load_state_dict(state, strict=external or structured)
+            if structured:
+                model.eval()
+                model.strip_auxiliary_for_deployment()
             if info.missing_keys:
                 print(f'  WARNING – missing keys:    {info.missing_keys}')
             if info.unexpected_keys:
                 print(f'  WARNING – unexpected keys:  {info.unexpected_keys}')
             self._verify_uncertainty_calibration(cfg.TEST.POSE_MODEL_FILE)
         else:
-            if external:
-                raise ValueError('External inference requires trained weights')
+            if external or cfg.MODEL.STRUCTURED.ENABLED:
+                raise ValueError('External or structured inference requires trained weights')
             print('Warning: No pose model file specified in config')
         
         # Compute the same parameter/MAC/FLOP report used during training.

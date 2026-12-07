@@ -10,6 +10,8 @@ import sys
 from types import SimpleNamespace
 import time
 
+os.environ.setdefault('CUBLAS_WORKSPACE_CONFIG', ':4096:8')
+
 import torch
 import torchvision.transforms as T
 
@@ -35,6 +37,8 @@ def main():
     parser.add_argument('--gpu', type=int, default=0)
     parser.add_argument('--precision', choices=['fp32','bf16'], default='bf16')
     parser.add_argument('--no-ema', action='store_true')
+    parser.add_argument('--diagnose-losses', action='store_true',
+                        help='Report unweighted component gradient norms on 4 real samples')
     parser.add_argument('--root', default=None)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(message)s')
@@ -71,6 +75,30 @@ def main():
                                      [:64 * args.updates].tolist())
     loader = torch.utils.data.DataLoader(subset, batch_size=args.batch, shuffle=False,
                                          **loader_options(cfg))
+    if args.diagnose_losses:
+        # Diagnostic only, before the smoke update, never on test videos.
+        sample_loader = torch.utils.data.DataLoader(
+            torch.utils.data.Subset(dataset, subset.indices[:4]), batch_size=4)
+        image, target, weight, _ = next(iter(sample_loader))
+        image, target, weight = image.cuda(), target.cuda(), weight.cuda()
+        model.train()
+        out = model(image)
+        components = criterion.loss_terms(out, target, weight) / criterion.counts(
+            target, weight).to(device=image.device, dtype=torch.float32).clamp_min(1)
+        probes = [('stem', model.conv1.weight),
+                  ('local_projection', model.head.local_projection.project.weight)]
+        if model.head.global_projection is not None:
+            probes.append(('global_projection', model.head.global_projection.project.weight))
+        for index, name in enumerate(('KL', 'absolute', 'relative')):
+            if index == 2 and model.head.global_projection is None:
+                continue
+            grads = torch.autograd.grad(components[index], [p for _, p in probes],
+                                        retain_graph=True, allow_unused=True)
+            print(name, 'unweighted loss', float(components[index].detach()),
+                  'gradient norms', {n: (float(g.detach().norm()) if g is not None else 0.)
+                                     for (n, _), g in zip(probes, grads)})
+        del out, components, grads, image, target, weight
+        torch.cuda.empty_cache()
     torch.cuda.reset_peak_memory_stats()
     start = time.monotonic()
     train_structured(cfg, loader, model, criterion, opt, 0, 64 // args.batch, ema)

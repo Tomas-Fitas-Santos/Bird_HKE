@@ -91,6 +91,8 @@ class StructuredHead(nn.Module):
             fused = self.gau(local)
         output = {'simcc_x': self.simcc_x(fused), 'simcc_y': self.simcc_y(fused)}
         if self.training:
+            if self.local_aux is None:
+                raise RuntimeError('Deployment-only model cannot be used for training')
             output['local_xy'] = self.local_aux(local)
             if self.global_projection is not None:
                 output['global_xy'] = self.global_aux(global_tokens)
@@ -155,6 +157,15 @@ class StructuredBirdPose(PoseHighResolutionNet):
         )
         self.training_only_parameters = sum(p.numel() for name, p in self.named_parameters()
                                             if name.startswith(('head.local_aux.', 'head.global_aux.')))
+
+    def strip_auxiliary_for_deployment(self):
+        """Call only after loading a full training/EMA checkpoint."""
+        if self.training:
+            raise RuntimeError('Switch to eval before removing training-only heads')
+        self.head.local_aux = None
+        if hasattr(self.head, 'global_aux'):
+            self.head.global_aux = None
+        self.training_only_parameters = 0
 
     def _local(self, stem):
         x = self.relu(self.bn1(stem))
