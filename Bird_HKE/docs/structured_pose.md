@@ -28,21 +28,45 @@ parameters separately. No external pretrained weights or UQ.
 
 Input 256x256, split 2, Gaussian sigma 5.66, label and prediction softmax
 temperatures 10, argmax decoding, native vector flip. The KL formula uses
-mean per axis bin, sum across axes/joints, divided by total samples times
-four landmarks; this is MMPose KLDiscretLoss divided by sample count
-for physical-batch-independent scaling. Both auxiliary terms are masked
+mean per axis bin, sum across axes/joints, divided by valid landmarks
+across the effective batch. This differs from MMPose KLDiscretLoss and
+avoids changing primary loss strength with annotation completeness. Both auxiliary terms are masked
 means over valid coordinates or valid pair coordinates across the entire
 effective batch. GT is normalized by width/height, pair target is p_j-p_i
 for all six unordered index pairs. No softargmax. Visible and occluded
 annotated coordinates are valid, missing/NaN/outside crop coordinates are
 excluded. Per-epoch valid-joint histograms and pair counts are logged.
 
-The local and structural weights (1.0,1.0) and Smooth L1 beta 1.0 are
-**initial candidate values**, not calibrated or claimed optimal. Local
-control uses structural weight zero. Use fresh run dirs with
-MODEL.STRUCTURED.STRUCT_WEIGHT 0.0 or MODEL.STRUCTURED.LOCAL_WEIGHT 0.0 for
-the corresponding ablation. Set weights using validation-only pilots;
-measure gradient norms as well as objective magnitudes.
+## Adaptive auxiliary weighting (structured protocol v2)
+
+MetaBalance Strategy C (He et al., WWW 2022, https://arxiv.org/abs/2203.06801)
+motivates bidirectional, relaxed magnitude balancing. Our adaptation measures
+group-normalized objective gradients at the actual local and global tokens,
+not layer-wise parameter gradients. Every ten successful optimizer updates
+(starting at zero), select the first microbatch supporting the due objectives
+and process it first. Only the small heads/GAU are traversed for individual
+token gradients; one combined backward pass per microbatch traverses the
+backbones. Norms are measured in FP32 from actual training-precision
+gradients. Initialize EMAs from the first observation, then decay 0.9.
+For each enabled auxiliary, lambda = clip((1-r)*nominal_weight +
+r*EMA(primary)/(EMA(aux)+1e-8), 0.05, 5), r=0.8. The primary coefficient
+is always one. Zero nominal weight disables the objective; local baseline
+has no global objective. Keep weights fixed throughout each accumulation
+group. Skip missing support and near-zero auxiliary observations; skip
+optimizer/EMA on groups with no valid landmarks and skip fully unsupervised
+microbatches. Checkpoints include balancing state and update counter.
+Logs include unweighted losses, actual mean update objective, coefficients,
+cosine similarity, preclip norm/clipping fraction and coordinate validity
+before/after preprocessing. Single GPU per process is required for adaptive
+mode (multi-GPU DataParallel output gathers are not ancestors of gathered
+logits). No inference or legacy model changes. The relaxed formula does
+not enforce equal gradient norms and cannot guarantee backbone balance or
+improved accuracy. These are engineering defaults, not validated optima.
+
+For an ablation, set MODEL.STRUCTURED.LOCAL_WEIGHT 0.0 or
+MODEL.STRUCTURED.STRUCT_WEIGHT 0.0. For fixed weights set
+MODEL.STRUCTURED.BALANCE.ENABLED False. Use fresh run directories for any
+changed protocol; v1 checkpoints cannot resume v2.
 
 ## Verify and launch
 

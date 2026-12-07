@@ -301,6 +301,9 @@ def main():
             )
         torch.cuda.set_device(cfg.GPUS[0])
     active_devices = len(cfg.GPUS) if use_cuda else 1
+    if (cfg.MODEL.STRUCTURED.ENABLED and cfg.MODEL.STRUCTURED.BALANCE.ENABLED
+            and active_devices > 1):
+        raise ValueError('Adaptive token-gradient balancing requires one GPU per process')
     batch_plan = resolve_batch_plan(cfg.TRAIN, active_devices)
     validate_performance_config(cfg, use_cuda)
     seed_everything(
@@ -659,6 +662,12 @@ def main():
             ema.load_state_dict(checkpoint['ema_state'])
         logger.info('EMA enabled: decay=%s, FP32 parameters, copied buffers; regular weights select epochs.',
                     cfg.EMA.DECAY)
+    if cfg.MODEL.STRUCTURED.ENABLED:
+        if resume_from_ckpt:
+            if 'structured_balance_state' not in checkpoint:
+                raise RuntimeError('Structured resume requires saved auxiliary balancing state; use a fresh run')
+            criterion.balancer.load_state_dict(checkpoint['structured_balance_state'])
+        logger.info('Structured auxiliary balancing: %s', criterion.balancer.state_dict())
     if resume_from_ckpt:
         del checkpoint
 
@@ -785,6 +794,8 @@ def main():
                 'training_protocol_hash': current_protocol_hash,
                 'resume_environment': current_resume_environment,
                 **({'ema_state': ema.state_dict()} if ema is not None else {}),
+                **({'structured_balance_state': criterion.balancer.state_dict()}
+                   if cfg.MODEL.STRUCTURED.ENABLED else {}),
             }, best_model, ckpt_dir)
             if ema is not None and best_model:
                 atomic_torch_save(ema.weights(), os.path.join(ckpt_dir, 'model_best_ema.pth'))

@@ -43,7 +43,7 @@ def test_missing_outside_and_pairs():
     c = criterion()
     target = torch.tensor([[[20., 30.], [50., 70.], [float('nan'), 0.], [256., 4.]]])
     weights = torch.ones(1, 4, 1)
-    assert c.counts(target, weights).tolist() == [4, 4, 2]
+    assert c.counts(target, weights).tolist() == [2, 4, 2]
     output = {'simcc_x': torch.randn(1, 4, 512, requires_grad=True),
               'simcc_y': torch.randn(1, 4, 512, requires_grad=True),
               'local_xy': torch.randn(1, 4, 2, requires_grad=True),
@@ -129,3 +129,112 @@ def test_smoke_configuration_overrides():
     assert cfg.EMA.ENABLED is False
     assert cfg.DATALOADER.PERSISTENT_WORKERS is False
     assert cfg.PERFORMANCE.AMP_DTYPE == 'fp32'
+
+
+def adaptive_criterion(variant='cg'):
+    cfg = _C.clone()
+    cfg.MODEL.STRUCTURED.VARIANT = variant
+    cfg.MODEL.STRUCTURED.BALANCE.ENABLED = True
+    return cfg, StructuredPoseLoss(cfg)
+
+
+def test_balance_both_directions_and_resume():
+    _, c = adaptive_criterion()
+    b = c.balancer
+    assert b.due(0, 1) and not b.due(1, 0)
+    assert b.observe(0, 1., 8., -.2)
+    assert b.observe(1, 1., .2, .5)
+    assert abs(b.weights[0] - .3) < 1e-7
+    assert abs(b.weights[1] - 4.2) < 1e-6
+    old = b.state_dict()
+    assert not b.observe(1, 1., 0., 0.)
+    assert old == b.state_dict()
+    b.step()
+    assert not b.due(0, 1)
+    _, c2 = adaptive_criterion()
+    c2.balancer.load_state_dict(b.state_dict())
+    assert c2.balancer.state_dict() == b.state_dict()
+    for _ in range(9):
+        b.step()
+        c2.balancer.step()
+    assert b.due(0, 1)
+    b.observe(0, 2., 4., .1)
+    c2.balancer.observe(0, 2., 4., .1)
+    assert b.state_dict() == c2.balancer.state_dict()
+    _, baseline = adaptive_criterion('local')
+    assert not baseline.balancer.due(1, 12) and baseline.balancer.weights[1] == 0.
+
+
+def test_token_probe_stops_before_backbone():
+    from lib.core.adaptive_balance import token_gradient_statistics
+    _, c = adaptive_criterion()
+    head = StructuredHead(8, (4, 4), 12, (2, 2))
+    local = torch.randn(2, 8, 4, 4, requires_grad=True)
+    global_feature = torch.randn(2, 12, 2, 2, requires_grad=True)
+    output = head(local, global_feature, return_tokens=True)
+    target = torch.rand(2, 4, 2) * 255
+    weights = torch.ones(2, 4, 1)
+    counts = c.counts(target, weights)
+    terms = c.loss_terms(output, target, weights)
+    observations = token_gradient_statistics(terms / counts,
+        {0: output['local_tokens'], 1: output['global_tokens']}, [0, 1], 1e-8)
+    assert all(p > 0 and a > 0 and -1 <= cos <= 1 for p, a, cos in observations.values())
+    assert local.grad is None and global_feature.grad is None
+    assert all(p.grad is None for p in head.parameters())
+    for i, values in observations.items():
+        c.balancer.observe(i, *values)
+    c.weighted(terms, counts)[0].backward()
+    assert local.grad.norm() > 0 and global_feature.grad.norm() > 0
+    head.eval()
+    assert set(head(local, global_feature, return_tokens=True)) == {'simcc_x', 'simcc_y'}
+
+
+def test_valid_only_normalization_and_fixed_ablation():
+    _, c = adaptive_criterion()
+    xy = torch.rand(1, 4, 2) * 255
+    mask = torch.ones(1, 4, 1)
+    output = {'simcc_x': torch.randn(1, 4, 512), 'simcc_y': torch.randn(1, 4, 512),
+              'local_xy': torch.randn(1, 4, 2), 'global_xy': torch.randn(1, 4, 2)}
+    extended = {k: v.repeat(2, 1, 1) for k,v in output.items()}
+    xy2 = xy.repeat(2, 1, 1)
+    mask2 = torch.cat([mask, torch.zeros_like(mask)])
+    assert torch.allclose(c(output, xy, mask), c(extended, xy2, mask2))
+    cfg = _C.clone()
+    cfg.MODEL.STRUCTURED.VARIANT = 'cg'
+    cfg.MODEL.STRUCTURED.LOCAL_WEIGHT = 0.
+    cfg.MODEL.STRUCTURED.STRUCT_WEIGHT = 0.
+    cfg.MODEL.STRUCTURED.BALANCE.ENABLED = True
+    ablated = StructuredPoseLoss(cfg)
+    assert ablated.balancer.weights == [0., 0.]
+    assert not ablated.balancer.due(0, 8) and not ablated.balancer.due(1, 12)
+
+
+def test_training_skip_and_group_balance():
+    from lib.core.structured_training import train_structured
+    cfg, c = adaptive_criterion()
+    cfg.PERFORMANCE.AMP_DTYPE = 'fp32'
+    cfg.TRAIN.CLIP_GRAD_NORM = 1.
+    cfg.PERFORMANCE.SET_TO_NONE = True
+    class Tiny(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.stem = torch.nn.Conv2d(3, 8, 1)
+            self.head = StructuredHead(8, (4,4), 8, (4,4))
+        def forward(self, x, return_tokens=False):
+            x = self.stem(x)
+            return self.head(x, x, return_tokens=return_tokens)
+    model = Tiny()
+    optimizer = torch.optim.AdamW(model.parameters(), lr=.001)
+    def batch(valid):
+        x = torch.randn(2, 3, 4, 4)
+        y = torch.rand(2, 4, 2) * 255
+        w = torch.zeros(2,4,1)
+        w[:, :valid] = 1
+        return x, y, w, {}
+    before = {k: v.clone() for k,v in model.state_dict().items()}
+    train_structured(cfg, [batch(0), batch(0)], model, c, optimizer, 0, 2)
+    assert c.balancer.updates == 0 and not optimizer.state
+    assert all(torch.equal(before[k], v) for k,v in model.state_dict().items())
+    train_structured(cfg, [batch(1), batch(3)], model, c, optimizer, 0, 2)
+    assert c.balancer.updates == 1 and all(s is not None for s in c.balancer.stats)
+    assert any(not torch.equal(before[k], v) for k,v in model.state_dict().items())

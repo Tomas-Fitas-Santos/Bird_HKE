@@ -2,8 +2,8 @@
 
 Gaussian label shape and temperature convention follow the pinned MMPose
 SimCCLabel / KLDiscretLoss. Unlike the upstream sum-over-batch / K reduction,
-we use sum / (effective-group samples * K) to keep loss scale independent of
-physical batch size. Auxiliary losses use actual valid coordinate counts.
+we divide by valid landmarks across the effective group, not all possible
+landmarks. Auxiliary losses use actual valid coordinate counts.
 """
 import numpy as np
 import torch
@@ -11,6 +11,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from lib.utilities.transforms import transform_preds
+from .adaptive_balance import AdaptiveAuxiliaryBalance
 
 
 def coordinate_mask(target, weight, image_size):
@@ -42,14 +43,14 @@ class StructuredPoseLoss(nn.Module):
         self.local_weight = spec.LOCAL_WEIGHT
         self.struct_weight = spec.STRUCT_WEIGHT if spec.VARIANT != 'local' else 0.
         self.smooth_beta = spec.SMOOTH_L1_BETA
+        self.balancer = AdaptiveAuxiliaryBalance(spec)
         self.register_buffer('pairs', torch.triu_indices(4, 4, offset=1), persistent=False)
 
     def counts(self, target, weight):
         valid = coordinate_mask(target, weight, self.size)
         n = valid.sum(-1)
         # Coordinate and pair losses count both signed x/y components.
-        return torch.stack((valid.new_tensor(valid.numel(), dtype=torch.long),
-                            2 * n.sum(), (n * (n - 1)).sum()))
+        return torch.stack((n.sum(), 2 * n.sum(), (n * (n - 1)).sum()))
 
     def loss_terms(self, output, target, weight):
         valid = coordinate_mask(target, weight, self.size)
@@ -79,9 +80,10 @@ class StructuredPoseLoss(nn.Module):
             structural = torch.where(valid_pairs.unsqueeze(-1), difference, 0.).sum()
         return torch.stack((final, local, structural))
 
-    def weighted(self, terms, counts):
+    def weighted(self, terms, counts, weights=None):
         components = terms / counts.to(terms).clamp_min(1)
-        total = components[0] + self.local_weight * components[1] + self.struct_weight * components[2]
+        local, structural = self.balancer.weights if weights is None else weights
+        total = components[0] + local * components[1] + structural * components[2]
         return total, components
 
     def forward(self, output, target, target_weight, meta=None):

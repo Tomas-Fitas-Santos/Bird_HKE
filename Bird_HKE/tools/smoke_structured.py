@@ -160,7 +160,12 @@ def main():
           f'peak allocated {torch.cuda.max_memory_allocated()/2**20:.1f} MiB, '
           f'peak reserved {torch.cuda.max_memory_reserved()/2**20:.1f} MiB')
     if ema is not None:
-        assert ema.updates == (len(loader) + 64//args.batch - 1)//(64//args.batch)
+        assert ema.updates == criterion.balancer.updates
+    if args.synthetic:
+        assert criterion.balancer.updates == (len(loader) + 64//args.batch - 1)//(64//args.batch)
+        if criterion.balancer.enabled:
+            assert all(s is not None for s, w in zip(criterion.balancer.stats, criterion.balancer.base) if w > 0)
+    print('Balance state:', criterion.balancer.state_dict(), flush=True)
     print('[5/5] Preparing validation data and running FP32 flip-test', flush=True)
     model.eval()
     if args.synthetic:

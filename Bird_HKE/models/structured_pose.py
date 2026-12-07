@@ -82,7 +82,7 @@ class StructuredHead(nn.Module):
         self.simcc_x = nn.Linear(dim, round(input_size[0] * split), bias=False)
         self.simcc_y = nn.Linear(dim, round(input_size[1] * split), bias=False)
 
-    def forward(self, local_feature, global_feature=None):
+    def forward(self, local_feature, global_feature=None, return_tokens=False):
         local = self.local_projection(local_feature)
         if self.global_projection is not None:
             global_tokens = self.global_projection(global_feature)
@@ -96,6 +96,10 @@ class StructuredHead(nn.Module):
             output['local_xy'] = self.local_aux(local)
             if self.global_projection is not None:
                 output['global_xy'] = self.global_aux(global_tokens)
+            if return_tokens:
+                output['local_tokens'] = local
+                if self.global_projection is not None:
+                    output['global_tokens'] = global_tokens
         return output
 
 
@@ -185,7 +189,7 @@ class StructuredBirdPose(PoseHighResolutionNet):
             return self.context.norm(feat)
         return self.context(stem)
 
-    def forward(self, x):
+    def forward(self, x, return_tokens=False):
         stem = self.conv1(x)
         global_feature = None if self.context is None else self._global(stem)
-        return self.head(self._local(stem), global_feature)
+        return self.head(self._local(stem), global_feature, return_tokens=return_tokens)
