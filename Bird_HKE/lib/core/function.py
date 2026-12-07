@@ -92,6 +92,10 @@ def _average_pose_outputs(config, first, second):
 
 def train(config, train_loader, model, criterion, optimizer, epoch,
           output_dir, tb_log_dir, writer_dict, grad_accum_steps=None, ema=None):
+    if config.MODEL.STRUCTURED.ENABLED:
+        from core.structured_training import train_structured
+        return train_structured(config, train_loader, model, criterion, optimizer,
+                                epoch, grad_accum_steps, ema)
     batch_time = AverageMeter()
     data_time = AverageMeter()
     losses = AverageMeter()
@@ -256,6 +260,10 @@ val_accuracies = []
 
 def validate(config, val_loader, val_dataset, model, criterion, output_dir,
              tb_log_dir, writer_dict, epoch):
+    if config.MODEL.STRUCTURED.ENABLED:
+        from core.structured_training import validate_structured
+        return validate_structured(config, val_loader, val_dataset, model, criterion,
+                                   output_dir, epoch)
     
     batch_time = AverageMeter()
     losses = AverageMeter()

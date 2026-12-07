@@ -359,6 +359,8 @@ class PoseEstimator:
             return predict_external_pose(cfg.MODEL.NAME, self.model, image, box,
                                          self.device, self.bbox_expand)
         rotation = 0
+        if cfg.MODEL.STRUCTURED.ENABLED:
+            return self._predict_structured(image, center, scale, box)
         
         # Convert box to center/scale
         if box is not None:
@@ -439,6 +441,42 @@ class PoseEstimator:
                 }
         return pose, score
     
+    def _predict_structured(self, image, center, scale, box):
+        """Training-matched RGB source crop and native SimCC decoding."""
+        from lib.core.structured_loss import average_simcc_flip
+        offset = np.zeros(2, dtype=np.float32)
+        if box is not None:
+            b = np.asarray(box, dtype=np.float64).reshape(2, 2)
+            center, scale = box_to_center_scale(
+                b.tolist(), cfg.MODEL.IMAGE_SIZE[0], cfg.MODEL.IMAGE_SIZE[1],
+                bbox_expand=self.bbox_expand,
+            )
+            h, w = image.shape[:2]
+            x1, y1 = np.maximum(0, np.floor(b[0]).astype(int))
+            x2, y2 = np.minimum([w, h], np.ceil(b[1]).astype(int))
+            if x2 <= x1 or y2 <= y1:
+                raise ValueError('Empty structured-model detection crop')
+            image = image[y1:y2, x1:x2]
+            offset[:] = [x1, y1]
+            center = np.asarray(center) - offset
+        if center is None or scale is None:
+            raise ValueError('Pose prediction requires box or center+scale')
+        if cfg.DATASET.COLOR_RGB:
+            image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        trans = get_affine_transform(center, scale, 0, cfg.MODEL.IMAGE_SIZE)
+        image = cv2.warpAffine(image, trans, tuple(cfg.MODEL.IMAGE_SIZE),
+                               flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT,
+                               borderValue=(0, 0, 0))
+        batch = POSE_TRANSFORM(image).unsqueeze(0).to(self.device)
+        self.model.eval()
+        with torch.inference_mode():
+            output = self.model(batch)
+            if cfg.TEST.FLIP_TEST:
+                output = average_simcc_flip(output, self.model(batch.flip(-1)), [0, 2, 1, 3])
+            coords, score = get_pose_output_preds(cfg, output, np.asarray([center]), np.asarray([scale]))
+        self._last_uncertainty = None
+        return coords + offset[None, None, :], score
+
     def _draw_pose(self, frame, pose, score, frame_idx, stage):
         """Draw pose on frame and save to disk."""
         if pose is None:

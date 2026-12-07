@@ -146,6 +146,8 @@ def training_protocol(cfg: Any, plan: BatchPlan) -> Dict[str, Any]:
                 'IMAGE_SIZE', 'HEATMAP_SIZE', 'SIGMA', 'EXTRA',
             )
         },
+        **({'structured_model': _plain(cfg.MODEL.STRUCTURED)}
+           if hasattr(cfg.MODEL, 'STRUCTURED') and cfg.MODEL.STRUCTURED.ENABLED else {}),
         'pretrained_checkpoint_sha256': _file_sha256(
             os.path.expanduser(cfg.MODEL.PRETRAINED)
         ),

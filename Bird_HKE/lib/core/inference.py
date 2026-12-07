@@ -302,7 +302,7 @@ def get_probabilistic_preds(config, output, center, scale):
 
 def get_pose_output_uncertainty(config, output, center, scale):
     """Return interpretable per-keypoint uncertainty for annotated or raw video."""
-    if not isinstance(output, dict):
+    if not isinstance(output, dict) or 'simcc_x' in output:
         return None
     calibration = _load_calibration(config)
     probability_maps = _calibrated_probability_maps(config, output, calibration)
@@ -385,6 +385,13 @@ def get_pose_output_uncertainty(config, output, center, scale):
 
 def get_pose_output_preds(config, output, center, scale):
     """Decode either a Phase-1 heatmap tensor or a Phase-2 output bundle."""
+    if isinstance(output, dict) and 'simcc_x' in output:
+        from core.structured_loss import decode_simcc, coordinates_to_source
+        coords, scores = decode_simcc(output, config.MODEL.STRUCTURED.SIMCC_SPLIT)
+        preds = coordinates_to_source(coords, center, scale, config.MODEL.IMAGE_SIZE)
+        scores = scores.detach().cpu().numpy()[..., None]
+        _update_score_stats(scores)
+        return preds, scores
     if isinstance(output, dict):
         return get_probabilistic_preds(config, output, center, scale)
     heatmaps = _to_numpy(output)

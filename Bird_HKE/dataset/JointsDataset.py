@@ -216,7 +216,17 @@ class JointsDataset(Dataset):
         if self.transform:
             input = self.transform(input)
 
-        target, target_weight = self.generate_target(joints, coordinate_valid)
+        if self.target_type == 'simcc':
+            # Coordinates after the exact same crop/flip/scale/rotation as
+            # historical training. Do not generate unused 2-D heatmaps.
+            xy = joints[:, :2].astype(np.float32)
+            valid = ((coordinate_valid[:, 0] > 0) & np.isfinite(xy).all(axis=1)
+                     & (xy[:, 0] >= 0) & (xy[:, 0] < self.image_size[0])
+                     & (xy[:, 1] >= 0) & (xy[:, 1] < self.image_size[1]))
+            target = np.where(valid[:, None], xy, 0).astype(np.float32)
+            target_weight = valid[:, None].astype(np.float32)
+        else:
+            target, target_weight = self.generate_target(joints, coordinate_valid)
 
         target = torch.from_numpy(target)
         target_weight = torch.from_numpy(target_weight)

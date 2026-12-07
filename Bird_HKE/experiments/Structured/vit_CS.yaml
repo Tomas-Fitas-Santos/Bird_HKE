@@ -1,0 +1,166 @@
+CUDNN:
+  BENCHMARK: false
+  DETERMINISTIC: true
+  ENABLED: true
+GPUS: [0] #(0,1) ## Change based on number of GPUs
+WORKERS: 8
+PRINT_FREQ: 100
+
+REPRODUCIBILITY:
+  PROTOCOL: bird_hke_structured_v1
+  SEED: 2026
+  STRICT: true
+  USE_DETERMINISTIC_ALGORITHMS: true
+  WARN_ONLY: false
+  ALLOW_TF32: true
+  MATMUL_PRECISION: high
+
+DATASET:
+  ANNOT_DIR: annot
+  COLOR_RGB: true
+  DATASET: 'BirdGazeDataset'
+  DATA_FORMAT: jpg
+  FLIP: true
+  NUM_JOINTS_HALF_BODY: 4
+  PROB_HALF_BODY: -1.0
+  ROOT: BirdGaze_v2/birdgaze_corrected_subset
+  ROT_FACTOR: 30
+  SCALE_FACTOR: 0.25
+  TEST_SET: val
+  TRAIN_SET: train
+MODEL:
+  INIT_WEIGHTS: true
+  NAME: HR-MambaViT-Structured
+  NUM_JOINTS: 4
+  TARGET_TYPE: simcc
+  PRETRAINED: ''
+  IMAGE_SIZE:
+  - 256
+  - 256
+  HEATMAP_SIZE:
+  - 64
+  - 64
+  SIGMA: 2
+  STRUCTURED:
+    ENABLED: true
+    VARIANT: vit
+    TOKEN_DIM: 256
+    ATTENTION_DIM: 128
+    EXPANSION: 2
+    PURE_EMBED_DIM: 256
+    LOCAL_WEIGHT: 1.0
+    STRUCT_WEIGHT: 1.0
+    SMOOTH_L1_BETA: 1.0
+    SIMCC_SPLIT: 2.0
+    SIMCC_SIGMA: 5.66
+    SIMCC_BETA: 10.0
+    SIMCC_LABEL_BETA: 10.0
+  EXTRA:
+    # HRNet-W32
+    PRETRAINED_LAYERS:
+    - 'conv1'
+    - 'bn1'
+    - 'conv2'
+    - 'bn2'
+    - 'layer1'
+    - 'transition1'
+    - 'stage2'
+    - 'transition2'
+    - 'stage3'
+    - 'transition3'
+    - 'stage4'
+    FINAL_CONV_KERNEL: 1
+    STAGE2:
+      NUM_MODULES: 1
+      NUM_BRANCHES: 2
+      BLOCK: BASIC
+      NUM_BLOCKS:
+      - 4
+      - 4
+      NUM_CHANNELS:
+      - 32
+      - 64
+      FUSE_METHOD: SUM
+    STAGE3:
+      NUM_MODULES: 4
+      NUM_BRANCHES: 3
+      BLOCK: BASIC
+      NUM_BLOCKS:
+      - 4
+      - 4
+      - 4
+      NUM_CHANNELS:
+      - 32
+      - 64
+      - 128
+      FUSE_METHOD: SUM
+    STAGE4:
+      NUM_MODULES: 3
+      NUM_BRANCHES: 4
+      BLOCK: BASIC
+      NUM_BLOCKS:
+      - 4
+      - 4
+      - 4
+      - 4
+      NUM_CHANNELS:
+      - 32
+      - 64
+      - 128
+      - 256
+      FUSE_METHOD: SUM
+LOSS:
+  USE_TARGET_WEIGHT: true
+UNCERTAINTY:
+  ENABLED: false
+PERFORMANCE:
+  AMP_DTYPE: bf16
+  GPU_METRICS: true
+  FUSED_ADAMW: true
+  SET_TO_NONE: true
+  FAST_VALIDATION: true
+  SAMPLE_WEIGHTED_ACCUMULATION: true
+DATALOADER:
+  PERSISTENT_WORKERS: true
+  PREFETCH_FACTOR: 2
+  OPENCV_THREADS: 1
+CACHE:
+  MODE: jpeg
+  ROOT: '~/.cache/birdhke'
+  MAX_GB: 24.0
+  VERIFY_INTEGRITY: true
+EMA:
+  ENABLED: true
+  DECAY: 0.9998
+TRAIN:
+  RESUME_FROM_CKPT: true
+  CKPT_DIR: 'Bird_HKE/trained_models/HR-MambaViT-Structured/CS/seed_2026' # Where to save/load model checkpoints and where to save final model
+  LOG_DIR: 'Bird_HKE/trained_models/HR-MambaViT-Structured/CS/seed_2026' # Where to save training logs
+  BATCH_SIZE_PER_GPU: 32
+  EFFECTIVE_BATCH_SIZE: 64
+  SHUFFLE: true
+  DROP_LAST: false
+  BEGIN_EPOCH: 0
+  END_EPOCH: 100
+  OPTIMIZER: adamw
+  LR: 0.0005
+  LR_SCHEDULE: cosine
+  WARMUP_EPOCHS: 5
+  MIN_LR: 1.0e-5
+  CLIP_GRAD_NORM: 1.0
+  GRAD_ACCUM_STEPS: 0   # automatically derived from effective batch and GPU count
+  WD: 0.01
+TEST:
+  BATCH_SIZE_PER_GPU: 64
+  DETECT_MODEL_FILE: 'Bird_HKE/trained_models/YOLOv8Bird.pt'
+  POSE_MODEL_FILE: 'Bird_HKE/trained_models/HR-MambaViT-Structured/CS/seed_2026/model_best.pth' # 01/03/26
+  OUTPUT_DIR: 'Bird_HKE/videos_experiments/HR-MambaViT-Structured/CS/seed_2026'  # Where to save testing results
+  FLIP_TEST: true
+  POST_PROCESS: false
+  SHIFT_HEATMAP: false
+DEBUG:
+  DEBUG: false
+  SAVE_BATCH_IMAGES_GT: false
+  SAVE_BATCH_IMAGES_PRED: false
+  SAVE_HEATMAPS_GT: false
+  SAVE_HEATMAPS_PRED: false

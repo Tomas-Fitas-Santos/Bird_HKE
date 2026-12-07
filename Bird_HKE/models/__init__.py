@@ -7,6 +7,11 @@ from .HR_MambaVit import get_pose_net as get_pose_net_mamba_vit
 
 def get_pose_net(cfg, is_train, **kwargs):
 	name = str(cfg['MODEL'].get('NAME', '')).lower()
+	if cfg.MODEL.STRUCTURED.ENABLED:
+		from .structured_pose import StructuredBirdPose
+		return StructuredBirdPose(cfg, is_train=is_train, **kwargs)
+	if cfg.MODEL.TARGET_TYPE == 'simcc':
+		raise ValueError('SimCC target requires MODEL.STRUCTURED.ENABLED')
 	if name in ('vitpose-b', 'posebh-b'):
 		raise ValueError('External comparison architectures must use their dedicated trainers or video inference adapters')
 

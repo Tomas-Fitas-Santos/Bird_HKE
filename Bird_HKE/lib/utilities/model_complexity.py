@@ -371,6 +371,13 @@ def profile_model_complexity(
 
         if _is_attention(module):
             hooks.append(module.register_forward_hook(attention_hook))
+        if module.__class__.__name__ == 'LandmarkGAU':
+            # Linear projections are counted by the standard linear hooks.
+            # QK and attention-value products use different dimensions.
+            def gau_hook(mod, inputs, output):
+                b, n, _ = inputs[0].shape
+                add_count('gau_qk_av', b * n * n * (mod.s + mod.e))
+            hooks.append(module.register_forward_hook(gau_hook))
         if module.__class__.__name__ == 'KeypointReliabilityHead':
             hooks.append(module.register_forward_hook(uncertainty_hook))
 
