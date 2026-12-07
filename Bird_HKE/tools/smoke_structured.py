@@ -47,12 +47,31 @@ def build_smoke_config(args):
     return cfg
 
 
+def synthetic_dataset(count, seed):
+    """Small CPU-resident inputs to test CUDA without indexing BirdGaze."""
+    rng = torch.Generator().manual_seed(seed)
+    images = torch.randn(count, 3, 256, 256, generator=rng)
+    xy = torch.rand(count, 4, 2, generator=rng) * 224 + 16
+    weights = torch.ones(count, 4, 1)
+    if count > 1:
+        weights[1::2, 2] = 0
+    return [(images[i], xy[i], weights[i], {
+        'center': torch.tensor([128., 128.]),
+        'scale': torch.tensor([1.28, 1.28]),
+        'bbox_offset': torch.zeros(2),
+    }) for i in range(count)]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--cfg', required=True)
     parser.add_argument('--batch', type=int, default=32)
     parser.add_argument('--val-batch', type=int, default=32)
     parser.add_argument('--updates', type=int, default=2)
+    parser.add_argument('--samples', type=int, default=None,
+                        help='Limit training samples; may deliberately test a partial effective batch')
+    parser.add_argument('--synthetic', action='store_true',
+                        help='Skip all dataset IO and use synthetic tensors (CUDA check only)')
     parser.add_argument('--workers', type=int, default=4)
     parser.add_argument('--gpu', type=int, default=0)
     parser.add_argument('--precision', choices=['fp32','bf16'], default='bf16')
@@ -66,6 +85,14 @@ def main():
         raise RuntimeError('CUDA required')
     if args.batch < 1 or 64 % args.batch != 0 or args.updates < 1 or args.val_batch < 1:
         raise ValueError('Batch must divide 64; updates and val-batch must be positive')
+    if args.samples is not None and args.samples < 1:
+        raise ValueError('--samples must be positive')
+    if args.workers < 0:
+        raise ValueError('--workers must be nonnegative')
+    count = args.samples if args.samples is not None else 64 * args.updates
+    print(f'[1/5] CUDA/config: GPU {args.gpu}, {args.precision}, batch {args.batch}, '
+          f'{count} training samples, {args.val_batch} validation samples, '
+          f'EMA={not args.no_ema}, synthetic={args.synthetic}', flush=True)
     torch.cuda.set_device(args.gpu)
     cfg = build_smoke_config(args)
     validate_performance_config(cfg, True)
@@ -76,18 +103,28 @@ def main():
     torch.backends.cuda.matmul.allow_tf32 = cfg.REPRODUCIBILITY.ALLOW_TF32
     torch.backends.cudnn.allow_tf32 = cfg.REPRODUCIBILITY.ALLOW_TF32
     torch.set_float32_matmul_precision(cfg.REPRODUCIBILITY.MATMUL_PRECISION)
+    print('[2/5] Constructing model, optimizer and EMA', flush=True)
     model = get_pose_net(cfg, is_train=True).cuda()
     criterion = build_pose_criterion(cfg).cuda()
     opt = get_optimizer(cfg, model)
     ema = ParameterEMA(model, cfg.EMA.DECAY) if cfg.EMA.ENABLED else None
     tfm = T.Compose([T.ToTensor(), T.Normalize([.485,.456,.406],[.229,.224,.225])])
-    dataset = BirdGazeDataset(cfg, cfg.DATASET.ROOT, cfg.DATASET.TRAIN_SET, True, tfm)
-    generator = torch.Generator().manual_seed(cfg.REPRODUCIBILITY.SEED)
-    subset = torch.utils.data.Subset(dataset, torch.randperm(len(dataset), generator=generator)
-                                     [:64 * args.updates].tolist())
+    print('[3/5] Preparing training data' +
+          (' (synthetic; no disk reads)' if args.synthetic else ' (indexing the real dataset)'), flush=True)
+    if args.synthetic:
+        dataset = synthetic_dataset(count, cfg.REPRODUCIBILITY.SEED)
+        indices = list(range(count))
+    else:
+        dataset = BirdGazeDataset(cfg, cfg.DATASET.ROOT, cfg.DATASET.TRAIN_SET, True, tfm)
+        generator = torch.Generator().manual_seed(cfg.REPRODUCIBILITY.SEED)
+        indices = torch.randperm(len(dataset), generator=generator)[:count].tolist()
+    if not indices:
+        raise RuntimeError('Empty training dataset')
+    subset = torch.utils.data.Subset(dataset, indices)
     loader = torch.utils.data.DataLoader(subset, batch_size=args.batch, shuffle=False,
                                          **loader_options(cfg))
     if args.diagnose_losses:
+        print('[3/5] Optional FP32 loss-gradient diagnostics', flush=True)
         # Diagnostic only, before the smoke update, never on test videos.
         sample_loader = torch.utils.data.DataLoader(
             torch.utils.data.Subset(dataset, subset.indices[:4]), batch_size=4)
@@ -104,6 +141,7 @@ def main():
         for index, name in enumerate(('KL', 'absolute', 'relative')):
             if index == 2 and model.head.global_projection is None:
                 continue
+            print(f'  Measuring {name} gradient', flush=True)
             grads = torch.autograd.grad(components[index], [p for _, p in probes],
                                         retain_graph=True, allow_unused=True)
             print(name, 'unweighted loss', float(components[index].detach()),
@@ -111,6 +149,8 @@ def main():
                                      for (n, _), g in zip(probes, grads)})
         del out, components, grads, image, target, weight
         torch.cuda.empty_cache()
+    print(f'[4/5] Training: {len(loader)} microbatches, '
+          f'{(len(loader) + 64//args.batch - 1)//(64//args.batch)} optimizer updates', flush=True)
     torch.cuda.reset_peak_memory_stats()
     start = time.monotonic()
     train_structured(cfg, loader, model, criterion, opt, 0, 64 // args.batch, ema)
@@ -121,8 +161,12 @@ def main():
           f'peak reserved {torch.cuda.max_memory_reserved()/2**20:.1f} MiB')
     if ema is not None:
         assert ema.updates == (len(loader) + 64//args.batch - 1)//(64//args.batch)
+    print('[5/5] Preparing validation data and running FP32 flip-test', flush=True)
     model.eval()
-    valid = BirdGazeDataset(cfg, cfg.DATASET.ROOT, cfg.DATASET.TEST_SET, False, tfm)
+    if args.synthetic:
+        valid = synthetic_dataset(args.val_batch, cfg.REPRODUCIBILITY.SEED + 1)
+    else:
+        valid = BirdGazeDataset(cfg, cfg.DATASET.ROOT, cfg.DATASET.TEST_SET, False, tfm)
     vloader = torch.utils.data.DataLoader(torch.utils.data.Subset(valid, range(min(len(valid),args.val_batch))),
                                           batch_size=args.val_batch, num_workers=0)
     image, target, weight, meta = next(iter(vloader))
@@ -136,7 +180,8 @@ def main():
                                     criterion.size, meta['bbox_offset'].numpy())
         assert torch.isfinite(xy).all() and torch.isfinite(score).all()
         assert src.shape == (len(image),4,2)
-    print(f'PASS {cfg.MODEL.NAME}: forward/backward, optimizer, EMA, flip/decode; '
+    print(f'PASS {cfg.MODEL.NAME} ({"synthetic" if args.synthetic else "real samples"}): '
+          f'forward/backward, optimizer, EMA={ema is not None}, flip/decode; '
           f'peak reserved {torch.cuda.max_memory_reserved()/2**20:.1f} MiB')
 
 

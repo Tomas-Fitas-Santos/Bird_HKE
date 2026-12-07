@@ -53,6 +53,17 @@ python -m pytest Bird_HKE/tools/test_training_performance.py Bird_HKE/tools/test
 python Bird_HKE/tools/smoke_structured.py --cfg Bird_HKE/experiments/Structured/cg_FD.yaml --batch 16 --val-batch 32 --updates 2
 ```
 
+For a minimal GPU-only integration check without dataset indexing or IO:
+```bash
+python -u Bird_HKE/tools/smoke_structured.py --cfg Bird_HKE/experiments/Structured/cg_FD.yaml --synthetic --samples 8 --batch 8 --val-batch 2 --workers 0
+```
+This deliberately tests one partial accumulation group, not throughput or a
+complete 64-image optimizer step. Omit --diagnose-losses until the basic CUDA
+check passes. Use --samples 64 --batch 32 --val-batch 64 on CERENA to test
+one full effective batch at the desired memory load; omit --synthetic for
+the real-data path. Stage messages identify whether time is spent indexing,
+initializing, training, or validating.
+
 On CERENA, test all variants with 32 training / 64 validation and EMA:
 ```bash
 for variant in local cg sum vit vision; do
