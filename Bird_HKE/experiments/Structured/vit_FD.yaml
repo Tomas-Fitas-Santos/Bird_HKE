@@ -7,7 +7,7 @@ WORKERS: 8
 PRINT_FREQ: 100
 
 REPRODUCIBILITY:
-  PROTOCOL: bird_hke_structured_v2
+  PROTOCOL: bird_hke_structured_v3_yolo_nabirds
   SEED: 2026
   STRICT: true
   USE_DETERMINISTIC_ALGORITHMS: true
@@ -16,7 +16,7 @@ REPRODUCIBILITY:
   MATMUL_PRECISION: high
 
 DATASET:
-  ANNOT_DIR: annot
+  ANNOT_DIR: annot_yolo_nabirds
   COLOR_RGB: true
   DATASET: 'BirdGazeDataset'
   DATA_FORMAT: jpg
