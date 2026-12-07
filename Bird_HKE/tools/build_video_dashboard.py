@@ -179,8 +179,20 @@ def build_index(batch: Path, browser_video: bool = False) -> dict:
                        "detection_video": relative_url(detection_video, batch) if available(detection_video) else None,
                        "detection_plot": relative_url(detection_plot, batch) if available(detection_plot) else None})
 
+    # Supplemental evaluations leave the original benchmark manifests untouched.
+    extra_path = batch / "additional_dashboard_runs.json"
+    extra = json.loads(extra_path.read_text(encoding="utf-8")) if extra_path.is_file() else {}
+    configs = list(run["configs"])
+    for entry in extra.values():
+        config = entry["config"]
+        if config in configs:
+            raise ValueError(f"Duplicate dashboard config: {config}")
+        configs.append(config)
+        for video_id in entry["completed_videos"]:
+            summary[(Path(config).stem, video_id)] = "completed"
+
     records = []
-    for config in run["configs"]:
+    for config in configs:
         cfg_path = Path(config)
         cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
         # Generated batch configs contain absolute, isolated output roots.
@@ -219,7 +231,8 @@ def build_index(batch: Path, browser_video: bool = False) -> dict:
     reports = [{"label": name, "url": relative_url(batch / name, batch)}
                for name in ("run_results_summary.csv", "run_results_average.csv",
                             "hypothesis_OS_vs_CS.csv", "hypothesis_FD_HRNet.csv",
-                            "video_manifest.json", "jitter_recalculation_manifest.json", "jitter_epsilon_sensitivity.csv", "launcher.log")
+                            "video_manifest.json", "jitter_recalculation_manifest.json", "jitter_epsilon_sensitivity.csv", "launcher.log",
+                            "additional_dashboard_runs.json")
                if available(batch / name)]
     return {"videos": videos, "records": records, "reports": reports, "batch": batch.name, "metrics": METRICS}
 
@@ -249,7 +262,7 @@ video,.empty{width:100%;aspect-ratio:16/9;background:#152231;border-radius:7px;o
 <label>Predictions<select id="phase"><option value="initial">Raw / initial</option><option value="final">Filtered / final</option></select></label>
 <label>Show<select id="status"><option>All</option><option>completed</option><option>pending</option><option>failed</option></select></label>
 <button id="play">Play visible videos</button><button id="pause">Pause all</button>
-</div><p class="muted">Results reflect the last dashboard generation. Without verified ground truth, motion and jitter are descriptive, not pose accuracy. Confidence scores may not be calibrated.</p>
+</div><p class="muted">Results reflect the last dashboard generation. Without verified ground truth, motion and jitter are descriptive, not pose accuracy. Confidence scores may not be calibrated. Structured supplemental runs use training-matched RGB/flip inference; historical legacy runs retain their original inference protocol. Cross-protocol comparisons are preliminary.</p>
 <section class="comparison"><h2>Numerical comparison</h2>
 <div class="controls"><label>Scope<select id="scope"><option value="video">Selected video</option><option value="all">All videos — common subset</option></select></label>
 <label>Chart metric<select id="metric"></select></label></div>
