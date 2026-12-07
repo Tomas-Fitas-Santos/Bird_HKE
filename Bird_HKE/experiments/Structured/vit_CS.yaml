@@ -16,7 +16,7 @@ REPRODUCIBILITY:
   MATMUL_PRECISION: high
 
 DATASET:
-  ANNOT_DIR: annot_yolo_nabirds
+  ANNOT_DIR: annot
   COLOR_RGB: true
   DATASET: 'BirdGazeDataset'
   DATA_FORMAT: jpg
