@@ -78,8 +78,14 @@ def coordinate_validity(joints, explicit_valid=None, visibility=None):
 
 
 class BirdGazeDataset(JointsDataset):
-    def __init__(self, cfg, root, image_set, is_train, transform=None):
+    def __init__(self, cfg, root, image_set, is_train, transform=None, *,
+                 sample_count=None, sample_seed=None):
         super().__init__(cfg, root, image_set, is_train, transform)
+        # Diagnostic sampling only: ordinary training/validation keep the full DB.
+        if sample_count is not None and (sample_count < 1 or (is_train and cfg.DATASET.SELECT_DATA)):
+            raise ValueError('Diagnostic sampling requires positive count and SELECT_DATA disabled')
+        self.sample_count = sample_count
+        self.sample_seed = sample_seed
         '''
         0: Head_Mid_Top
         1: Eye_Left 
@@ -127,6 +133,13 @@ class BirdGazeDataset(JointsDataset):
         with open(file_name) as anno_file:
             anno = json.load(anno_file)
 
+        if self.sample_count is not None:
+            n = min(len(anno), int(self.sample_count))
+            if self.sample_seed is None:
+                anno = anno[:n]
+            else:
+                rng = np.random.default_rng(self.sample_seed)
+                anno = [anno[i] for i in rng.choice(len(anno), size=n, replace=False)]
         gt_db = []
         for a in anno:
             image_name = a['image']

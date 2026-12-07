@@ -211,6 +211,7 @@ def test_valid_only_normalization_and_fixed_ablation():
 
 def test_training_skip_and_group_balance():
     from lib.core.structured_training import train_structured
+    from lib.utilities.training_performance import ParameterEMA
     cfg, c = adaptive_criterion()
     cfg.PERFORMANCE.AMP_DTYPE = 'fp32'
     cfg.TRAIN.CLIP_GRAD_NORM = 1.
@@ -225,6 +226,7 @@ def test_training_skip_and_group_balance():
             return self.head(x, x, return_tokens=return_tokens)
     model = Tiny()
     optimizer = torch.optim.AdamW(model.parameters(), lr=.001)
+    ema = ParameterEMA(model, .9)
     def batch(valid):
         x = torch.randn(2, 3, 4, 4)
         y = torch.rand(2, 4, 2) * 255
@@ -232,9 +234,9 @@ def test_training_skip_and_group_balance():
         w[:, :valid] = 1
         return x, y, w, {}
     before = {k: v.clone() for k,v in model.state_dict().items()}
-    train_structured(cfg, [batch(0), batch(0)], model, c, optimizer, 0, 2)
-    assert c.balancer.updates == 0 and not optimizer.state
+    train_structured(cfg, [batch(0), batch(0)], model, c, optimizer, 0, 2, ema)
+    assert c.balancer.updates == ema.updates == 0 and not optimizer.state
     assert all(torch.equal(before[k], v) for k,v in model.state_dict().items())
-    train_structured(cfg, [batch(1), batch(3)], model, c, optimizer, 0, 2)
-    assert c.balancer.updates == 1 and all(s is not None for s in c.balancer.stats)
+    train_structured(cfg, [batch(1), batch(3)], model, c, optimizer, 0, 2, ema)
+    assert c.balancer.updates == ema.updates == 1 and all(s is not None for s in c.balancer.stats)
     assert any(not torch.equal(before[k], v) for k,v in model.state_dict().items())

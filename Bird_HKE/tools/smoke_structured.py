@@ -37,12 +37,17 @@ def build_smoke_config(args):
     opts = ['GPUS', repr([args.gpu]), 'WORKERS', str(args.workers),
             'TRAIN.BATCH_SIZE_PER_GPU', str(args.batch), 'TRAIN.GRAD_ACCUM_STEPS', '0',
             'TEST.BATCH_SIZE_PER_GPU', str(args.val_batch),
+            'TRAIN.EFFECTIVE_BATCH_SIZE', str(getattr(args, 'effective_batch', 64)),
             'PERFORMANCE.AMP_DTYPE', args.precision, 'CACHE.MODE', 'off',
             'EMA.ENABLED', repr(not args.no_ema)]
     if args.workers == 0:
         opts += ['DATALOADER.PERSISTENT_WORKERS', repr(False)]
     if args.root is not None:
         opts += ['DATASET.ROOT', args.root]
+    if getattr(args, 'balance_interval', None) is not None:
+        opts += ['MODEL.STRUCTURED.BALANCE.INTERVAL', str(args.balance_interval)]
+    if getattr(args, 'fixed_balance', False):
+        opts += ['MODEL.STRUCTURED.BALANCE.ENABLED', 'False']
     update_config(cfg, SimpleNamespace(cfg=args.cfg, opts=opts, modelDir='', logDir=''))
     return cfg
 
@@ -68,6 +73,12 @@ def main():
     parser.add_argument('--batch', type=int, default=32)
     parser.add_argument('--val-batch', type=int, default=32)
     parser.add_argument('--updates', type=int, default=2)
+    parser.add_argument('--effective-batch', type=int, default=64,
+                        help='Smoke-only accumulation size; default matches production')
+    parser.add_argument('--balance-interval', type=int, default=None,
+                        help='Smoke-only override of adaptive calibration interval')
+    parser.add_argument('--fixed-balance', action='store_true',
+                        help='Disable adaptive balancing for a matched smoke check')
     parser.add_argument('--samples', type=int, default=None,
                         help='Limit training samples; may deliberately test a partial effective batch')
     parser.add_argument('--synthetic', action='store_true',
@@ -83,13 +94,15 @@ def main():
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(message)s')
     if not torch.cuda.is_available():
         raise RuntimeError('CUDA required')
-    if args.batch < 1 or 64 % args.batch != 0 or args.updates < 1 or args.val_batch < 1:
-        raise ValueError('Batch must divide 64; updates and val-batch must be positive')
+    if (args.batch < 1 or args.effective_batch < 1 or args.effective_batch % args.batch != 0
+            or args.updates < 1 or args.val_batch < 1):
+        raise ValueError('Batch must divide effective-batch; updates and val-batch must be positive')
+    accumulation = args.effective_batch // args.batch
     if args.samples is not None and args.samples < 1:
         raise ValueError('--samples must be positive')
     if args.workers < 0:
         raise ValueError('--workers must be nonnegative')
-    count = args.samples if args.samples is not None else 64 * args.updates
+    count = args.samples if args.samples is not None else args.effective_batch * args.updates
     print(f'[1/5] CUDA/config: GPU {args.gpu}, {args.precision}, batch {args.batch}, '
           f'{count} training samples, {args.val_batch} validation samples, '
           f'EMA={not args.no_ema}, synthetic={args.synthetic}', flush=True)
@@ -110,14 +123,14 @@ def main():
     ema = ParameterEMA(model, cfg.EMA.DECAY) if cfg.EMA.ENABLED else None
     tfm = T.Compose([T.ToTensor(), T.Normalize([.485,.456,.406],[.229,.224,.225])])
     print('[3/5] Preparing training data' +
-          (' (synthetic; no disk reads)' if args.synthetic else ' (indexing the real dataset)'), flush=True)
+          (' (synthetic; no disk reads)' if args.synthetic else ' (sample annotations before image-path checks)'), flush=True)
     if args.synthetic:
         dataset = synthetic_dataset(count, cfg.REPRODUCIBILITY.SEED)
         indices = list(range(count))
     else:
-        dataset = BirdGazeDataset(cfg, cfg.DATASET.ROOT, cfg.DATASET.TRAIN_SET, True, tfm)
-        generator = torch.Generator().manual_seed(cfg.REPRODUCIBILITY.SEED)
-        indices = torch.randperm(len(dataset), generator=generator)[:count].tolist()
+        dataset = BirdGazeDataset(cfg, cfg.DATASET.ROOT, cfg.DATASET.TRAIN_SET, True, tfm,
+                                  sample_count=count, sample_seed=cfg.REPRODUCIBILITY.SEED)
+        indices = list(range(len(dataset)))
     if not indices:
         raise RuntimeError('Empty training dataset')
     subset = torch.utils.data.Subset(dataset, indices)
@@ -150,10 +163,10 @@ def main():
         del out, components, grads, image, target, weight
         torch.cuda.empty_cache()
     print(f'[4/5] Training: {len(loader)} microbatches, '
-          f'{(len(loader) + 64//args.batch - 1)//(64//args.batch)} optimizer updates', flush=True)
+          f'{(len(loader) + accumulation - 1)//(accumulation)} optimizer updates', flush=True)
     torch.cuda.reset_peak_memory_stats()
     start = time.monotonic()
-    train_structured(cfg, loader, model, criterion, opt, 0, 64 // args.batch, ema)
+    train_structured(cfg, loader, model, criterion, opt, 0, accumulation, ema)
     torch.cuda.synchronize()
     elapsed = time.monotonic() - start
     print(f'Train: {len(subset)/elapsed:.2f} samples/s, '
@@ -162,7 +175,7 @@ def main():
     if ema is not None:
         assert ema.updates == criterion.balancer.updates
     if args.synthetic:
-        assert criterion.balancer.updates == (len(loader) + 64//args.batch - 1)//(64//args.batch)
+        assert criterion.balancer.updates == (len(loader) + accumulation - 1)//(accumulation)
         if criterion.balancer.enabled:
             assert all(s is not None for s, w in zip(criterion.balancer.stats, criterion.balancer.base) if w > 0)
     print('Balance state:', criterion.balancer.state_dict(), flush=True)
@@ -171,7 +184,8 @@ def main():
     if args.synthetic:
         valid = synthetic_dataset(args.val_batch, cfg.REPRODUCIBILITY.SEED + 1)
     else:
-        valid = BirdGazeDataset(cfg, cfg.DATASET.ROOT, cfg.DATASET.TEST_SET, False, tfm)
+        valid = BirdGazeDataset(cfg, cfg.DATASET.ROOT, cfg.DATASET.TEST_SET, False, tfm,
+                                sample_count=args.val_batch)
     vloader = torch.utils.data.DataLoader(torch.utils.data.Subset(valid, range(min(len(valid),args.val_batch))),
                                           batch_size=args.val_batch, num_workers=0)
     image, target, weight, meta = next(iter(vloader))

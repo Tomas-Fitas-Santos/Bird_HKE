@@ -98,8 +98,8 @@ done
 Use --diagnose-losses to measure the unweighted component gradients on
 the stem and the separate landmark projection weights (four real samples).
 These are diagnostic measurements, not automatic loss-weight selection.
-Smoke uses real FD samples, but disables cache and does not run full dataset
-validation or write production checkpoints. Inspect peak allocated/reserved
+Smoke samples annotation records before checking image paths, disables cache,
+and does not run full dataset validation or write production checkpoints. Inspect peak allocated/reserved
 memory and finite losses. Use --batch 16 on smaller GPUs, --precision fp32
 if necessary, and --root for an alternate dataset location.
 
@@ -120,3 +120,15 @@ them to the historical nine-model sweeps. Batch video manifests/launchers
 still need explicit new entries before automatic sweeps.
 GPU smoke, full validation parity, loss calibration, and quantitative
 video evaluation are not certified by the CPU tests.
+
+For two fast synthetic balancing updates (test-only batch/interval overrides):
+```bash
+python -u Bird_HKE/tools/smoke_structured.py --cfg Bird_HKE/experiments/Structured/cg_FD.yaml --synthetic --batch 4 --effective-batch 8 --samples 16 --val-batch 2 --workers 0 --balance-interval 1
+```
+For a sampled CPU annotation/crop audit (no model or optimizer):
+```bash
+python -u Bird_HKE/tools/audit_structured_annotations.py --cfg Bird_HKE/experiments/Structured/cg_FD.yaml --samples 256
+```
+The audit compares raw annotation-validity flags, nonaugmented crop targets,
+and one seeded augmented draw per sampled training record. It does not
+change any labels or prove the validity of all dataset annotations.
