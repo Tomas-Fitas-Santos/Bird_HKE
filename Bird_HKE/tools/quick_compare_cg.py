@@ -1,4 +1,4 @@
-"""Paired raw-video evaluation of legacy and structured HR-Mamba-CG.
+"""Paired raw-video evaluation of legacy and structured HR-Mamba-CG or Sum.
 
 Uses the verified historical video/GT/detection batch, common RGB crops,
 FP32 batched inference and each model's native validation decoder. No training,
@@ -147,6 +147,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--historical-batch', required=True, type=Path)
     parser.add_argument('--scenario', choices=['OS','CS','FD'], default='OS')
+    parser.add_argument('--variant', choices=['cg','sum'], default='cg', help='Matched legacy and structured architecture pair')
     parser.add_argument('--new-weights', type=Path)
     parser.add_argument('--old-weights', type=Path)
     parser.add_argument('--batch-size', type=int, default=16)
@@ -157,15 +158,19 @@ def main():
     if args.batch_size < 1 or not torch.cuda.is_available():
         raise ValueError('Positive batch size and CUDA required')
     batch = args.historical_batch.resolve()
+    legacy_id, legacy_suffix, structured_id = {
+        'cg': ('hr-mamba-concat-gate', 'concat_gate', 'hr-mamba-cg-structured'),
+        'sum': ('hr-mamba-sum', 'sum', 'hr-mamba-sum-structured'),
+    }[args.variant]
     suffix = f'_oracle_head_{args.oracle_head_span:g}px' if args.oracle_head_span is not None else ''
-    out = (args.output or REPO/'Bird_HKE/videos_experiments/quick_cg_comparison'/
+    out = (args.output or REPO/'Bird_HKE/videos_experiments'/f'quick_{args.variant}_comparison'/
            (datetime.now().strftime('%Y%m%d_%H%M%S')+'_'+args.scenario+suffix)).resolve()
-    old_config = batch/'configs'/f'hr_mamba_{args.scenario}_concat_gate.yaml'
-    new_config = REPO/'Bird_HKE/experiments/Structured'/f'cg_{args.scenario}.yaml'
+    old_config = batch/'configs'/f'hr_mamba_{args.scenario}_{legacy_suffix}.yaml'
+    new_config = REPO/'Bird_HKE/experiments/Structured'/f'{args.variant}_{args.scenario}.yaml'
     record = next(r for r in read_json(batch/'checkpoint_manifest.json')
-                  if r['model']=='hr-mamba-concat-gate' and r['scenario']==args.scenario)
-    old = (args.old_weights or run_directory('hr-mamba-concat-gate',args.scenario)/'model_best.pth').resolve()
-    new = (args.new_weights or run_directory('hr-mamba-cg-structured',args.scenario)/'model_best.pth').resolve()
+                  if r['model']==legacy_id and r['scenario']==args.scenario)
+    old = (args.old_weights or run_directory(legacy_id,args.scenario)/'model_best.pth').resolve()
+    new = (args.new_weights or run_directory(structured_id,args.scenario)/'model_best.pth').resolve()
     old_sha,new_sha = sha256(old),sha256(new)
     if old_sha != record['original_sha256']:
         raise ValueError('Old checkpoint differs from historical manifest')
@@ -188,7 +193,7 @@ def main():
     if not all(c.TEST.FLIP_TEST for c,m in models):
         raise ValueError('Expected both validation configs to enable flip testing')
     out.mkdir(parents=True, exist_ok=False)
-    provenance = {'scenario':args.scenario,'old_checkpoint':str(old),'old_sha256':old_sha,
+    provenance = {'variant':args.variant,'legacy_model_id':legacy_id,'structured_model_id':structured_id,'scenario':args.scenario,'old_checkpoint':str(old),'old_sha256':old_sha,
                   'updated_checkpoint':str(new),'updated_sha256':new_sha,
                   'old_config':str(old_config),'old_config_sha256':sha256(old_config),
                   'new_config':str(new_config),'new_config_sha256':sha256(new_config),
