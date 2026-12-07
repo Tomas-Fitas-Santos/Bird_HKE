@@ -132,3 +132,28 @@ python -u Bird_HKE/tools/audit_structured_annotations.py --cfg Bird_HKE/experime
 The audit compares raw annotation-validity flags, nonaugmented crop targets,
 and one seeded augmented draw per sampled training record. It does not
 change any labels or prove the validity of all dataset annotations.
+
+## Definitive v3 detector-corrected crop protocol
+
+All fifteen structured presets now use `annot_yolo_nabirds` and protocol
+`bird_hke_structured_v3_yolo_nabirds`. Generate the separate annotation
+files once using `tools/rebuild_nabirds_crops_yolo.py`, or transfer the
+candidate annotation directories to each training host. Original data is
+unchanged. The launcher checks complete train/val record counts, label
+preservation, unchanged non-NABirds records and positive, consistent crop
+geometry. It launches jobs sequentially on a single GPU and uses the existing
+strict checkpoint/resume mechanism. Do not start overlapping queues for the
+same model/scenario. For example, from repository root:
+
+```bash
+python -u Bird_HKE/tools/launch_structured_training.py --gpu 0 --batch 32 --val-batch 64 --jobs cg_FD local_FD sum_FD
+```
+
+Use a smaller physical batch dividing 64 on smaller GPUs. Corrected detector
+boxes are independent of pose labels; detection failures use explicitly
+reported full-image fallbacks, and ambiguous detections require review.
+Static validation PCK uses the stored scale, so its normalizer changes with
+the corrected geometry; historical validation results are not directly
+comparable to v3. A common corrected evaluation protocol is needed for
+comparisons to older checkpoints. The protocol is a new training run, not a
+resume of v1/v2. Previous comparison architectures and configs are unchanged.
