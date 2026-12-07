@@ -173,8 +173,11 @@ def main():
     parser.add_argument('--seed', type=int, default=2026)
     parser.add_argument('--output-annot-dir', default='annot_yolo_nabirds')
     parser.add_argument('--cache-dir', type=Path, default=None)
-    parser.add_argument('--bird-class', type=int, default=None,
-                        help='Explicit bird class ID if checkpoint uses unexpected class names')
+    class_group = parser.add_mutually_exclusive_group()
+    class_group.add_argument('--bird-class', type=int, default=None,
+                             help='Explicit bird class ID for a general-purpose detector')
+    class_group.add_argument('--all-bird-classes', action='store_true',
+                             help='Accept every class in a verified bird-only species detector')
     args = parser.parse_args()
     if args.batch < 1 or args.imgsz < 32 or args.pilot < 0:
         raise ValueError('Invalid batch, imgsz or pilot count')
@@ -205,14 +208,17 @@ def main():
     model = YOLO(str(args.weights))
     names = {int(k): str(v) for k,v in (model.names.items() if isinstance(model.names,dict)
                                         else enumerate(model.names))}
-    if args.bird_class is not None:
+    if args.all_bird_classes:
+        classes = sorted(names)
+        print(f'Using all {len(classes)} bird-species classes; species identity ignored.', flush=True)
+    elif args.bird_class is not None:
         if args.bird_class not in names:
             raise ValueError('Unknown detector class')
         classes = [args.bird_class]
     else:
         classes = [k for k,v in names.items() if v.strip().lower() in ('bird','birds')]
         if not classes:
-            raise ValueError(f'No class named bird: {names}. Verify checkpoint and supply --bird-class.')
+            raise ValueError(f'No class named bird: {names}. Verify checkpoint and supply --bird-class or --all-bird-classes.')
     settings = {'schema': 1, 'weights_sha256': sha_file(args.weights),
                 'ultralytics': __version__, 'torch': torch.__version__,
                 'imgsz': args.imgsz, 'conf': DETECT_CONF, 'iou': .7, 'max_det': 100,
