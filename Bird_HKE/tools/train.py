@@ -61,6 +61,10 @@ from lib.utilities.reproducibility import seed_worker
 from lib.utilities.reproducibility import training_protocol
 from lib.utilities.reproducibility import validate_resume_protocol
 from lib.utilities.reproducibility import utc_timestamp
+from lib.utilities.training_performance import (
+    EpochSeededDataset, loader_options, validate_performance_config, ParameterEMA,
+)
+from lib.utilities.image_cache import prepare_image_cache
 
 
 from models import get_pose_net
@@ -298,6 +302,7 @@ def main():
         torch.cuda.set_device(cfg.GPUS[0])
     active_devices = len(cfg.GPUS) if use_cuda else 1
     batch_plan = resolve_batch_plan(cfg.TRAIN, active_devices)
+    validate_performance_config(cfg, use_cuda)
     seed_everything(
         cfg.REPRODUCIBILITY.SEED,
         deterministic_algorithms=cfg.REPRODUCIBILITY.USE_DETERMINISTIC_ALGORITHMS,
@@ -460,25 +465,43 @@ def main():
     validation_generator = torch.Generator()
     validation_generator.manual_seed(int(cfg.REPRODUCIBILITY.SEED) + 1)
 
+    if cfg.CACHE.MODE != 'off':
+        cache, cache_report = prepare_image_cache(cfg.CACHE, [train_dataset, valid_dataset])
+        train_dataset.image_cache = valid_dataset.image_cache = cache
+        run_environment['image_cache'] = cache_report
+        logger.info('Image cache: %s', cache_report)
+
+    # Persistent workers must not rely on their unrecoverable process RNG
+    # streams. Separate the sampler generator from worker startup RNG and
+    # derive augmentation RNG from (seed, epoch, sample index).
+    persistent = bool(cfg.DATALOADER.PERSISTENT_WORKERS and cfg.WORKERS > 0)
+    train_source, valid_source = train_dataset, valid_dataset
+    train_sampler = None
+    train_worker_generator = train_generator
+    if persistent:
+        train_source = EpochSeededDataset(train_dataset, int(cfg.REPRODUCIBILITY.SEED))
+        valid_source = EpochSeededDataset(valid_dataset, int(cfg.REPRODUCIBILITY.SEED) + 1)
+        if cfg.TRAIN.SHUFFLE:
+            train_sampler = torch.utils.data.RandomSampler(train_source, generator=train_generator)
+        train_worker_generator = torch.Generator().manual_seed(int(cfg.REPRODUCIBILITY.SEED) + 2)
+
+    options = loader_options(cfg)
     train_loader = torch.utils.data.DataLoader(
-        train_dataset,
+        train_source,
         batch_size=batch_plan.global_micro_batch,
-        shuffle=cfg.TRAIN.SHUFFLE,
-        num_workers=cfg.WORKERS,
-        pin_memory=cfg.PIN_MEMORY,
+        shuffle=bool(cfg.TRAIN.SHUFFLE and not persistent),
+        sampler=train_sampler,
         drop_last=cfg.TRAIN.DROP_LAST,
-        worker_init_fn=seed_worker,
-        generator=train_generator,
-    )  
+        generator=train_worker_generator,
+        **options,
+    )
 
     valid_loader = torch.utils.data.DataLoader(
-        valid_dataset,
+        valid_source,
         batch_size=cfg.TEST.BATCH_SIZE_PER_GPU*active_devices,
         shuffle=False,
-        num_workers=cfg.WORKERS,
-        pin_memory=cfg.PIN_MEMORY,
-        worker_init_fn=seed_worker,
         generator=validation_generator,
+        **options,
     )      
 
     processed_samples = len(train_dataset)
@@ -628,6 +651,17 @@ def main():
                 'Use a fresh run directory or disable strict mode for a legacy continuation.'
             )
 
+    ema = ParameterEMA(model, cfg.EMA.DECAY) if cfg.EMA.ENABLED else None
+    if ema is not None:
+        if resume_from_ckpt:
+            if 'ema_state' not in checkpoint:
+                raise RuntimeError('EMA-enabled resume requires saved EMA state.')
+            ema.load_state_dict(checkpoint['ema_state'])
+        logger.info('EMA enabled: decay=%s, FP32 parameters, copied buffers; regular weights select epochs.',
+                    cfg.EMA.DECAY)
+    if resume_from_ckpt:
+        del checkpoint
+
     # Prepare train logs file directly under LOG_DIR (base_dir)
     train_logs_file = os.path.join(base_dir, 'train_logs.txt')
     _rewrite_train_logs(train_logs_file, best_epoch, best_perf, best_name_values)
@@ -686,11 +720,16 @@ def main():
     try:
         for epoch in range(begin_epoch, cfg.TRAIN.END_EPOCH):
 
+            if persistent:
+                train_source.set_epoch(epoch)
+                valid_source.set_epoch(epoch)
+
             # train for one epoch (measure time)
             t0 = time.time()
             train_acc = train(cfg, train_loader, model, criterion, optimizer, epoch,
                               debug_images_directory, None, None,
-                              grad_accum_steps=batch_plan.accumulation_steps)
+                              grad_accum_steps=batch_plan.accumulation_steps,
+                              ema=ema)
             train_time = time.time() - t0
 
             lr_scheduler.step()
@@ -745,7 +784,10 @@ def main():
                 'training_protocol': current_protocol,
                 'training_protocol_hash': current_protocol_hash,
                 'resume_environment': current_resume_environment,
+                **({'ema_state': ema.state_dict()} if ema is not None else {}),
             }, best_model, ckpt_dir)
+            if ema is not None and best_model:
+                atomic_torch_save(ema.weights(), os.path.join(ckpt_dir, 'model_best_ema.pth'))
             completed_epochs = epoch + 1
             _write_training_state('running', completed_epochs, perf_indicator)
             _update_attempt(
@@ -795,6 +837,8 @@ def main():
     final_model_state_file = os.path.join(ckpt_dir, 'final_model.pth')
     logger.info('=> atomically saving final model state to {}'.format(final_model_state_file))
     atomic_torch_save(model.module.state_dict(), final_model_state_file)
+    if ema is not None:
+        atomic_torch_save(ema.weights(), os.path.join(ckpt_dir, 'final_model_ema.pth'))
     _rewrite_train_logs(train_logs_file, best_epoch, best_perf, best_name_values)
     _write_training_state('completed', cfg.TRAIN.END_EPOCH)
     _update_attempt(

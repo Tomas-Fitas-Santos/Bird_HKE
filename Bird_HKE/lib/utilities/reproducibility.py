@@ -109,6 +109,29 @@ def dataset_annotation_hashes(cfg: Any) -> Dict[str, Optional[str]]:
     }
 
 
+def _performance_protocol(cfg: Any) -> Dict[str, Any]:
+    # Preserve the hash for historical configurations with all new options off.
+    if not hasattr(cfg, 'PERFORMANCE'):
+        return {}
+    p = cfg.PERFORMANCE
+    d = cfg.DATALOADER
+    c = cfg.CACHE
+    e = cfg.EMA
+    enabled = (p.AMP_DTYPE != 'fp32' or p.GPU_METRICS or p.FUSED_ADAMW
+               or not p.SET_TO_NONE or p.FAST_VALIDATION
+               or p.SAMPLE_WEIGHTED_ACCUMULATION or d.PERSISTENT_WORKERS
+               or d.PREFETCH_FACTOR != 2 or d.OPENCV_THREADS != 0
+               or c.MODE != 'off' or e.ENABLED)
+    if not enabled:
+        return {}
+    return {'performance': {
+        'execution': _plain(p), 'dataloader': _plain(d),
+        'cache_mode': c.MODE, 'cache_verify_integrity': c.VERIFY_INTEGRITY,
+        'ema': _plain(e), 'pin_memory': bool(cfg.PIN_MEMORY),
+        'persistent_rng_scheme': 'sample_epoch_v1' if d.PERSISTENT_WORKERS else None,
+    }}
+
+
 def training_protocol(cfg: Any, plan: BatchPlan) -> Dict[str, Any]:
     """Return the training-relevant contract stored in every checkpoint."""
     return {
@@ -180,6 +203,7 @@ def training_protocol(cfg: Any, plan: BatchPlan) -> Dict[str, Any]:
         'strict_resume_validation': bool(cfg.REPRODUCIBILITY.STRICT),
         'allow_tf32': bool(cfg.REPRODUCIBILITY.ALLOW_TF32),
         'matmul_precision': cfg.REPRODUCIBILITY.MATMUL_PRECISION,
+        **_performance_protocol(cfg),
     }
 
 

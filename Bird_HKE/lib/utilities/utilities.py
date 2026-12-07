@@ -119,10 +119,16 @@ def get_optimizer(cfg, model):
             lr=cfg.TRAIN.LR
         )
     elif cfg.TRAIN.OPTIMIZER == 'adamw':
+        kwargs = {}
+        if getattr(getattr(cfg, 'PERFORMANCE', None), 'FUSED_ADAMW', False):
+            if not all(p.is_cuda for group in parameter_groups for p in group['params']):
+                raise ValueError('Fused AdamW requires CUDA parameters.')
+            kwargs['fused'] = True
         optimizer = optim.AdamW(
             parameter_groups,
             lr=cfg.TRAIN.LR,
-            weight_decay=cfg.TRAIN.WD
+            weight_decay=cfg.TRAIN.WD,
+            **kwargs
         )
 
     return optimizer

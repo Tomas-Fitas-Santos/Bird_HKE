@@ -14,6 +14,7 @@ from utilities.transforms import flip_back
 from utilities.vis import save_debug_images
 from utilities.reproducibility import accumulation_group_size
 from utilities.utilities import clip_pose_and_auxiliary_gradients
+from utilities.training_performance import (gpu_heatmap_accuracy, float_outputs, accumulation_sample_weight)
 
 
 logger = logging.getLogger(__name__)
@@ -39,7 +40,23 @@ def _compute_loss(criterion, outputs, target, target_weight, meta):
     return criterion(outputs, target, target_weight, meta)
 
 
-def _flip_back_output(output, flip_pairs, device):
+def _flip_back_output(output, flip_pairs, device, fast=False):
+    if fast:
+        def flip_map(tensor):
+            result = tensor.flip(-1)
+            for left, right in flip_pairs:
+                result[:, [left, right]] = result[:, [right, left]]
+            return result
+        if not isinstance(output, dict):
+            return flip_map(output)
+        result = {key: flip_map(output[key])
+                  for key in ('location_logits', 'probability_maps')}
+        for key in ('quality_logits', 'visibility_logits'):
+            values = output[key].clone()
+            for left, right in flip_pairs:
+                values[:, [left, right]] = values[:, [right, left]]
+            result[key] = values
+        return result
     if not isinstance(output, dict):
         flipped = flip_back(output.detach().cpu().numpy(), flip_pairs)
         return torch.from_numpy(flipped.copy()).to(device)
@@ -74,7 +91,7 @@ def _average_pose_outputs(config, first, second):
     }
 
 def train(config, train_loader, model, criterion, optimizer, epoch,
-          output_dir, tb_log_dir, writer_dict, grad_accum_steps=None):
+          output_dir, tb_log_dir, writer_dict, grad_accum_steps=None, ema=None):
     batch_time = AverageMeter()
     data_time = AverageMeter()
     losses = AverageMeter()
@@ -88,7 +105,15 @@ def train(config, train_loader, model, criterion, optimizer, epoch,
     accum_steps = int(grad_accum_steps)
     if accum_steps < 1:
         accum_steps = 1
-    optimizer.zero_grad()
+    perf = getattr(config, 'PERFORMANCE', None)
+    fast_metrics = bool(getattr(perf, 'GPU_METRICS', False))
+    use_amp = getattr(perf, 'AMP_DTYPE', 'fp32') == 'bf16'
+    set_to_none = bool(getattr(perf, 'SET_TO_NONE', True))
+    sample_weighted = bool(getattr(perf, 'SAMPLE_WEIGHTED_ACCUMULATION', False))
+    optimizer.zero_grad(set_to_none=set_to_none)
+    loss_sum = acc_sum = acc_count = None
+    samples_seen = 0
+    finite = None
 
     end = time.time()
     for i, (input, target, target_weight, meta) in enumerate(train_loader):
@@ -98,42 +123,75 @@ def train(config, train_loader, model, criterion, optimizer, epoch,
 
         # compute output
         input = input.cuda(non_blocking=True)
-        outputs = model(input)
-
         target = target.cuda(non_blocking=True)
         target_weight = target_weight.cuda(non_blocking=True)
+        with torch.autocast('cuda', dtype=torch.bfloat16, enabled=use_amp):
+            outputs = model(input)
+        if use_amp:
+            outputs = float_outputs(outputs)
 
         output = _last_output(outputs)
+        # Keep losses, reductions and master parameters in FP32.
         loss = _compute_loss(criterion, outputs, target, target_weight, meta)
         location_output = _location_maps(output)
 
         num_images = input.size(0)
-        losses.update(loss.item(), num_images)
+        if fast_metrics:
+            value = loss.detach().float()
+            loss_sum = value * num_images if loss_sum is None else loss_sum + value * num_images
+            samples_seen += num_images
+        else:
+            losses.update(loss.item(), num_images)
+        if use_amp:
+            ok = torch.isfinite(loss.detach())
+            finite = ok if finite is None else finite & ok
 
         # compute gradient and do update step
         # The last accumulation group can be shorter than accum_steps. Divide
         # by its real size so its gradients are not silently underweighted.
         group_size = accumulation_group_size(i, len(train_loader), accum_steps)
-        (loss / group_size).backward()
+        weight = (accumulation_sample_weight(train_loader, i, accum_steps, num_images)
+                  if sample_weighted else 1.0 / group_size)
+        (loss * weight).backward()
         should_step = ((i + 1) % accum_steps == 0) or ((i + 1) == len(train_loader))
         if should_step:
             clip_norm = getattr(config.TRAIN, 'CLIP_GRAD_NORM', 0.0)
             if clip_norm and clip_norm > 0:
-                clip_pose_and_auxiliary_gradients(model, max_norm=clip_norm)
+                norms = clip_pose_and_auxiliary_gradients(model, max_norm=clip_norm)
+                if use_amp:
+                    for norm in norms.values():
+                        finite = finite & torch.isfinite(norm)
+            if use_amp and not bool(finite):
+                raise FloatingPointError('Non-finite BF16 loss or gradient; retry in FP32.')
             optimizer.step()
-            optimizer.zero_grad()
+            if ema is not None:
+                ema.update(model)
+            optimizer.zero_grad(set_to_none=set_to_none)
 
-        output_np = location_output.detach().cpu().numpy()
-        target_np = target.detach().cpu().numpy()
-        _, avg_acc, cnt, pred = accuracy(output_np, target_np)
-        
-        acc.update(avg_acc, cnt)
+        if fast_metrics:
+            score, count = gpu_heatmap_accuracy(location_output, target)
+            acc_sum = score if acc_sum is None else acc_sum + score
+            acc_count = count if acc_count is None else acc_count + count
+        else:
+            output_np = location_output.detach().cpu().numpy()
+            target_np = target.detach().cpu().numpy()
+            _, avg_acc, cnt, pred = accuracy(output_np, target_np)
+            acc.update(avg_acc, cnt)
 
         # measure elapsed time
         batch_time.update(time.time() - end)
         end = time.time()
 
         if i % config.PRINT_FREQ == 0:
+            if fast_metrics:
+                # Synchronize only for actual log/debug output.
+                loss_values = torch.stack((loss.detach().float(), loss_sum / samples_seen))
+                losses.val, losses.avg = loss_values.cpu().tolist()
+                scores = torch.stack((score / count.clamp_min(1), acc_sum / acc_count.clamp_min(1)))
+                acc.val, acc.avg = scores.cpu().tolist()
+                output_np = location_output.detach().float().cpu().numpy()
+                target_np = target.detach().cpu().numpy()
+                pred, _ = get_max_preds(output_np)
             # Peak distance diagnostics (pixel and normalized PCK distance)
             try:
                 pred_xy, _ = get_max_preds(output_np)
@@ -186,7 +244,9 @@ def train(config, train_loader, model, criterion, optimizer, epoch,
 
             save_debug_images(config, input, meta, target, pred*4, location_output,
                               prefix)
-    # Return the epoch average training accuracy
+    # Include every batch, including those between logging intervals.
+    if fast_metrics and acc_sum is not None:
+        return float((acc_sum / acc_count.clamp_min(1)).item())
     return acc.avg
 
 
@@ -214,7 +274,8 @@ def validate(config, val_loader, val_dataset, model, criterion, output_dir,
     filenames = []
     imgnums = []
     idx = 0
-    with torch.no_grad():
+    fast_validation = bool(getattr(getattr(config, 'PERFORMANCE', None), 'FAST_VALIDATION', False))
+    with (torch.inference_mode() if fast_validation else torch.no_grad()):
         end = time.time()
         for i, (input, target, target_weight, meta) in enumerate(val_loader):
 
@@ -229,7 +290,8 @@ def validate(config, val_loader, val_dataset, model, criterion, output_dir,
                 outputs_flipped = model(input_flipped)
 
                 output_flipped = _flip_back_output(
-                    _last_output(outputs_flipped), val_dataset.flip_pairs, input.device
+                    _last_output(outputs_flipped), val_dataset.flip_pairs, input.device,
+                    fast=fast_validation
                 )
 
 

@@ -22,6 +22,30 @@ _C.RESUME_FROM_CKPT = False
 _C.PIN_MEMORY = True
 _C.RANK = 0
 
+# Opt-in execution improvements. Legacy YAMLs retain the old training path.
+_C.PERFORMANCE = CN()
+_C.PERFORMANCE.AMP_DTYPE = 'fp32'  # fp32 or bf16
+_C.PERFORMANCE.GPU_METRICS = False
+_C.PERFORMANCE.FUSED_ADAMW = False
+_C.PERFORMANCE.SET_TO_NONE = True
+_C.PERFORMANCE.FAST_VALIDATION = False
+_C.PERFORMANCE.SAMPLE_WEIGHTED_ACCUMULATION = False
+
+_C.DATALOADER = CN()
+_C.DATALOADER.PERSISTENT_WORKERS = False
+_C.DATALOADER.PREFETCH_FACTOR = 2
+_C.DATALOADER.OPENCV_THREADS = 0  # 0 preserves OpenCV default
+
+_C.CACHE = CN()
+_C.CACHE.MODE = 'off'  # off, jpeg (original bytes), decoded (uint8 BGR)
+_C.CACHE.ROOT = ''
+_C.CACHE.MAX_GB = 24.0
+_C.CACHE.VERIFY_INTEGRITY = True
+
+_C.EMA = CN()
+_C.EMA.ENABLED = False
+_C.EMA.DECAY = 0.9998
+
 # Reproducibility controls shared by every training configuration. A single
 # seed drives Python, NumPy, PyTorch, CUDA, and DataLoader worker randomness.
 _C.REPRODUCIBILITY = CN()
