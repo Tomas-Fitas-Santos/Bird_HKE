@@ -7,7 +7,7 @@ WORKERS: 8
 PRINT_FREQ: 100
 
 REPRODUCIBILITY:
-  PROTOCOL: bird_hke_structured_v1
+  PROTOCOL: bird_hke_structured_v2
   SEED: 2026
   STRICT: true
   USE_DETERMINISTIC_ALGORITHMS: true
@@ -55,6 +55,14 @@ MODEL:
     SIMCC_SIGMA: 5.66
     SIMCC_BETA: 10.0
     SIMCC_LABEL_BETA: 10.0
+    BALANCE:
+      ENABLED: true
+      INTERVAL: 10
+      EMA_DECAY: 0.9
+      RELAXATION: 0.8
+      MIN_WEIGHT: 0.05
+      MAX_WEIGHT: 5.0
+      EPS: 1.0e-8
   EXTRA:
     # HRNet-W32
     PRETRAINED_LAYERS:
