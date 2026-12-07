@@ -31,7 +31,7 @@ from lib.utilities.transforms import get_affine_transform
 from tools.pose_estimator import POSE_TRANSFORM
 from tools.utils import box_to_center_scale
 from tools.detection_cache import load_frozen_cache
-from tools.metrics import evaluate_poses
+from tools.metrics import evaluate_poses, _collect_gt_sequences
 
 METRICS = ('PCK@0.01_mean','PCK@0.03_mean','PCK@0.05_mean',
            'PCK@0.05_visible_mean','PCK@0.05_occluded_mean',
@@ -87,6 +87,36 @@ def crop(frame, boxes, size, expand):
     return POSE_TRANSFORM(patch), center, scale, offset
 
 
+def oracle_head_boxes(gt, size, target_span, expand):
+    """Square GT-centred crops; all annotated valid landmarks, including occluded.
+
+    The target is the maximum pairwise landmark distance in input pixels,
+    not anatomical head width. Keep the 1.25 affine padding used by crop().
+    Missing/degenerate head annotations fail rather than silently changing
+    the evaluated frame set.
+    """
+    if size[0] != size[1] or not 0 < target_span <= size[0] / 2:
+        raise ValueError('Oracle head span must be positive and <= half square input size')
+    if not np.isfinite(expand) or expand <= 0:
+        raise ValueError('Invalid bbox expansion')
+    joints, _ = _collect_gt_sequences(gt, len(gt))
+    boxes, spans = [], []
+    for i, row in enumerate(joints):
+        points = row[np.isfinite(row).all(axis=1)]
+        if len(points) < 2:
+            raise ValueError(f'Oracle crop requires at least two valid landmarks, frame {i}')
+        span = float(np.linalg.norm(points[:,None] - points[None,:], axis=2).max())
+        if span <= 0:
+            raise ValueError(f'Degenerate head landmark span at frame {i}')
+        center = (points.min(axis=0) + points.max(axis=0)) / 2
+        side = max(span * size[0] / (1.25 * expand * target_span),
+                   1.10 * float(np.ptp(points, axis=0).max()), 2.0)
+        box = np.concatenate([center-side/2, center+side/2]).tolist()
+        boxes.append([box])
+        spans.append(span * size[0] / (1.25 * expand * side))
+    return boxes, spans
+
+
 def heatmaps(output):
     if isinstance(output,list):
         output = output[-1]
@@ -122,12 +152,14 @@ def main():
     parser.add_argument('--batch-size', type=int, default=16)
     parser.add_argument('--video', nargs='+', help='Optional video stems; default all five')
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--oracle-head-span', type=float, help='Diagnostic only: target GT head landmark span in model-input pixels; uses GT-centred crops instead of YOLO boxes')
     args = parser.parse_args()
     if args.batch_size < 1 or not torch.cuda.is_available():
         raise ValueError('Positive batch size and CUDA required')
     batch = args.historical_batch.resolve()
+    suffix = f'_oracle_head_{args.oracle_head_span:g}px' if args.oracle_head_span is not None else ''
     out = (args.output or REPO/'Bird_HKE/videos_experiments/quick_cg_comparison'/
-           (datetime.now().strftime('%Y%m%d_%H%M%S')+'_'+args.scenario)).resolve()
+           (datetime.now().strftime('%Y%m%d_%H%M%S')+'_'+args.scenario+suffix)).resolve()
     old_config = batch/'configs'/f'hr_mamba_{args.scenario}_concat_gate.yaml'
     new_config = REPO/'Bird_HKE/experiments/Structured'/f'cg_{args.scenario}.yaml'
     record = next(r for r in read_json(batch/'checkpoint_manifest.json')
@@ -161,7 +193,8 @@ def main():
                   'old_config':str(old_config),'old_config_sha256':sha256(old_config),
                   'new_config':str(new_config),'new_config_sha256':sha256(new_config),
                   'batch_size':args.batch_size,'fp32':True,'flip_test':True,'filter':'none',
-                  'common_rgb_hard_crop':True,'videos':[]}
+                  'common_rgb_hard_crop':True,'crop_source':'ground_truth_oracle' if args.oracle_head_span is not None else 'frozen_yolo',
+                  'oracle_head_span_px':args.oracle_head_span,'videos':[]}
     rows=[]
     for v in videos:
         path=Path(v['video'])
@@ -180,6 +213,16 @@ def main():
         provenance['videos'].append({'video':name,'video_sha256':meta['sha256'],
             'gt_sha256':meta['ground_truth_sha256'],'detection_sha256':replay[name]['sha256'],
             'bbox_expand':float(v.get('bbox_expand',1.0))})
+        if args.oracle_head_span is not None:
+            boxes, spans = oracle_head_boxes(gt, size, args.oracle_head_span,
+                                            float(v.get('bbox_expand',1.0)))
+            audit = {'mode':'ground_truth_oracle_not_end_to_end',
+                     'requested_span_px':args.oracle_head_span,
+                     'median_input_span_px':float(np.median(spans)),
+                     'boxes':boxes,'input_spans_px':spans}
+            (out/f'{name}_oracle_boxes.json').write_text(json.dumps(audit,indent=2))
+            provenance['videos'][-1]['oracle_boxes_file'] = f'{name}_oracle_boxes.json'
+            print(f'{name}: oracle head crops, median input span {np.median(spans):.2f}px',flush=True)
         predictions=np.full((2,len(gt),4,2),np.nan,dtype=np.float32)
         pending=[]
         def flush():
@@ -200,6 +243,8 @@ def main():
                 if count>=len(gt):
                     raise ValueError(f'Extra decoded frames: {name}')
                 item=crop(frame,boxes[count],size,float(v.get('bbox_expand',1.0)))
+                if item is None and args.oracle_head_span is not None:
+                    raise ValueError(f'Oracle crop outside source image: {name} frame {count}')
                 if item is not None:
                     pending.append((count,*item))
                 if len(pending)>=args.batch_size:
@@ -227,7 +272,8 @@ def main():
     for label in ('original','updated'):
         selected=[r for r in rows if r['model']==label]
         print(label,'unweighted video means:',
-              {k:float(np.mean([r[k] for r in selected])) for k in METRICS[:10]},flush=True)
+              {k:float(np.mean([r[k] for r in selected if np.isfinite(r[k])]))
+               if any(np.isfinite(r[k]) for r in selected) else float('nan') for k in METRICS[:10]},flush=True)
 
 
 if __name__=='__main__':
