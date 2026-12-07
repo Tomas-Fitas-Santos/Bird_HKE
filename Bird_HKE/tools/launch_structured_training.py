@@ -1,13 +1,12 @@
 """Run a queue of definitive structured training jobs on one visible GPU.
 
-Validates the corrected annotations before training each scenario, preserves
+Checks the canonical annotations before training each scenario, preserves
 all historical checkpoints, and lets the existing train.py resume strictly.
 Run one instance per free GPU. No additional training or pilot experiments.
 """
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 import json
 import math
 from pathlib import Path
@@ -17,43 +16,26 @@ import sys
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 from model_paths import STRUCTURED_CONFIG_STEMS, run_directory
-from rebuild_nabirds_crops_yolo import SCENARIOS, is_nabirds, geometry
-
-ANNOT = 'annot_yolo_nabirds'
+SCENARIOS = {'FD': 'birdgaze_full_dataset', 'OS': 'birdgaze_original_subset',
+             'CS': 'birdgaze_corrected_subset'}
 
 
 def validate_annotations(root, scenario):
     dataset = root / SCENARIOS[scenario]
     for split in ('train', 'val'):
-        original = dataset / 'annot' / (split + '.json')
-        corrected = dataset / ANNOT / (split + '.json')
-        if not corrected.is_file():
-            raise FileNotFoundError(f'{corrected} missing. Complete YOLO correction and transfer annotations first.')
-        a = json.loads(original.read_text(encoding='utf-8'))
-        b = json.loads(corrected.read_text(encoding='utf-8'))
-        if not isinstance(a,list) or not isinstance(b,list) or not a or len(a) != len(b):
-            raise ValueError(f'Annotation count mismatch: {corrected}')
-        counts = Counter()
-        for old,new in zip(a,b):
-            if is_nabirds(old['image']):
-                if {k:v for k,v in old.items() if k not in ('bbox','center','scale')} != {
-                        k:v for k,v in new.items() if k not in ('bbox','center','scale')}:
-                    raise ValueError(f'Non-geometry data changed: {old["image"]}')
-                box = new.get('bbox', [])
-                if (len(box) != 4 or not all(math.isfinite(x) for x in box)
-                        or box[0] < 0 or box[1] < 0 or box[2] <= box[0] or box[3] <= box[1]):
-                    raise ValueError(f'Invalid corrected bbox: {old["image"]}')
-                c,s = geometry(box)
-                if (len(new['center']) != 2 or not all(math.isclose(x,y,abs_tol=1e-8)
-                        for x,y in zip(c,new['center'])) or not math.isclose(s,new['scale'],abs_tol=1e-8)):
-                    raise ValueError(f'Inconsistent corrected geometry: {old["image"]}')
-                counts['nabirds'] += 1
-            elif old != new:
-                raise ValueError(f'Non-NABirds record changed: {old["image"]}')
-            if not math.isfinite(float(new['scale'])) or float(new['scale']) <= 0:
-                raise ValueError(f'Invalid crop scale: {new["image"]}')
-        print(f'PASS {scenario}/{split}: {len(b)} records, {counts["nabirds"]} corrected NABirds; labels and order preserved.',
-              flush=True)
+        path = dataset / 'annot' / (split + '.json')
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        records = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(records, list) or not records:
+            raise ValueError(f'Empty or invalid annotation split: {path}')
+        for record in records:
+            scale = float(record['scale'])
+            center = record['center']
+            if (not math.isfinite(scale) or scale <= 0 or len(center) != 2
+                    or not all(math.isfinite(float(x)) for x in center)):
+                raise ValueError(f'Invalid crop geometry in {path}: {record["image"]}')
+        print(f'PASS {scenario}/{split}: {len(records)} records; valid crop scales and centres.', flush=True)
     return dataset
 
 

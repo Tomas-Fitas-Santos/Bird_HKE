@@ -135,25 +135,26 @@ change any labels or prove the validity of all dataset annotations.
 
 ## Definitive v3 detector-corrected crop protocol
 
-All fifteen structured presets now use `annot_yolo_nabirds` and protocol
-`bird_hke_structured_v3_yolo_nabirds`. Generate the separate annotation
-files once using `tools/rebuild_nabirds_crops_yolo.py`, or transfer the
-candidate annotation directories to each training host. Original data is
-unchanged. The launcher checks complete train/val record counts, label
-preservation, unchanged non-NABirds records and positive, consistent crop
-geometry. It launches jobs sequentially on a single GPU and uses the existing
-strict checkpoint/resume mechanism. Do not start overlapping queues for the
-same model/scenario. For example, from repository root:
+All fifteen structured presets use the standard `annot` directory and
+protocol `bird_hke_structured_v3_yolo_nabirds`. FD NABirds crop metadata
+is corrected once using the frozen YOLO bird detector. Generate the
+candidate files using `tools/rebuild_nabirds_crops_yolo.py --scenarios FD
+--all-bird-classes`, then run `tools/apply_nabirds_crop_correction.py`
+to verify hashes, labels and geometry, back up original JSONs, and promote
+the candidates into the canonical annotation directory. Do not modify the
+dataset while training is running. OS and CS contain no NABirds and need
+no correction or alternate directories. The split manifest is preserved.
 
+The launcher uses only standard annotations and validates finite positive
+crop scales before running each scenario. Strict resume records annotation
+hashes, so do not resume pre-correction checkpoints using corrected data.
+Run one queue per free GPU:
 ```bash
-python -u Bird_HKE/tools/launch_structured_training.py --gpu 0 --batch 32 --val-batch 64 --jobs cg_FD local_FD sum_FD
+python -u Bird_HKE/tools/launch_structured_training.py --gpu 0 --batch 32 --val-batch 64 --jobs cg_FD sum_FD vision_FD
 ```
-
-Use a smaller physical batch dividing 64 on smaller GPUs. Corrected detector
-boxes are independent of pose labels; detection failures use explicitly
-reported full-image fallbacks, and ambiguous detections require review.
+Detector boxes are selected independently of pose labels. Low confidence,
+ambiguous and full-image fallback cases are recorded in the correction
+report; landmark coverage does not itself prove anatomical correctness.
 Static validation PCK uses the stored scale, so its normalizer changes with
-the corrected geometry; historical validation results are not directly
-comparable to v3. A common corrected evaluation protocol is needed for
-comparisons to older checkpoints. The protocol is a new training run, not a
-resume of v1/v2. Previous comparison architectures and configs are unchanged.
+corrected geometry; use a common corrected evaluation protocol for older
+checkpoints. Original model configurations are otherwise unchanged.
