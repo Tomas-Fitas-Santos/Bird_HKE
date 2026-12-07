@@ -107,3 +107,25 @@ def test_structured_paths(tmp_path, monkeypatch):
         'Bird_HKE/trained_models/HR-Mamba-CG-Structured/FD/seed_2026/model_best.pth',
         seed=2027)
     assert Path(result) == tmp_path / 'HR-Mamba-CG-Structured/FD/seed_2027/model_best.pth'
+
+
+def test_smoke_configuration_overrides():
+    # Exercise the actual smoke configuration path before any CUDA work.
+    from tools.smoke_structured import build_smoke_config
+    config_path = Path(__file__).resolve().parents[1] / 'experiments/Structured/cg_FD.yaml'
+    args = SimpleNamespace(cfg=str(config_path), gpu=0, workers=4,
+                           batch=16, val_batch=32, precision='bf16',
+                           no_ema=False, root=None)
+    cfg = build_smoke_config(args)
+    assert cfg.EMA.ENABLED is True
+    assert cfg.DATALOADER.PERSISTENT_WORKERS is True
+    assert cfg.CACHE.MODE == 'off'
+    assert cfg.TRAIN.BATCH_SIZE_PER_GPU == 16
+    assert cfg.TEST.BATCH_SIZE_PER_GPU == 32
+    args.no_ema = True
+    args.workers = 0
+    args.precision = 'fp32'
+    cfg = build_smoke_config(args)
+    assert cfg.EMA.ENABLED is False
+    assert cfg.DATALOADER.PERSISTENT_WORKERS is False
+    assert cfg.PERFORMANCE.AMP_DTYPE == 'fp32'

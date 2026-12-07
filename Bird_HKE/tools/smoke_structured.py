@@ -27,6 +27,26 @@ from lib.utilities.training_performance import ParameterEMA, loader_options, val
 from lib.utilities.utilities import get_optimizer
 
 
+def build_smoke_config(args):
+    """Resolve the actual smoke-test configuration without needing CUDA.
+
+    YACS parses CLI values as Python literals, not YAML scalars; use repr
+    for booleans so they are decoded as bool rather than str.
+    """
+    cfg = _C.clone()
+    opts = ['GPUS', repr([args.gpu]), 'WORKERS', str(args.workers),
+            'TRAIN.BATCH_SIZE_PER_GPU', str(args.batch), 'TRAIN.GRAD_ACCUM_STEPS', '0',
+            'TEST.BATCH_SIZE_PER_GPU', str(args.val_batch),
+            'PERFORMANCE.AMP_DTYPE', args.precision, 'CACHE.MODE', 'off',
+            'EMA.ENABLED', repr(not args.no_ema)]
+    if args.workers == 0:
+        opts += ['DATALOADER.PERSISTENT_WORKERS', repr(False)]
+    if args.root is not None:
+        opts += ['DATASET.ROOT', args.root]
+    update_config(cfg, SimpleNamespace(cfg=args.cfg, opts=opts, modelDir='', logDir=''))
+    return cfg
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--cfg', required=True)
@@ -47,21 +67,13 @@ def main():
     if args.batch < 1 or 64 % args.batch != 0 or args.updates < 1 or args.val_batch < 1:
         raise ValueError('Batch must divide 64; updates and val-batch must be positive')
     torch.cuda.set_device(args.gpu)
-    cfg = _C.clone()
-    opts = ['GPUS', f'[{args.gpu}]', 'WORKERS', str(args.workers),
-            'TRAIN.BATCH_SIZE_PER_GPU', str(args.batch), 'TRAIN.GRAD_ACCUM_STEPS', '0',
-            'PERFORMANCE.AMP_DTYPE', args.precision, 'CACHE.MODE', 'off',
-            'EMA.ENABLED', 'false' if args.no_ema else 'true']
-    if args.workers == 0:
-        opts += ['DATALOADER.PERSISTENT_WORKERS', 'false']
-    if args.root is not None:
-        opts += ['DATASET.ROOT', args.root]
-    update_config(cfg, SimpleNamespace(cfg=args.cfg, opts=opts, modelDir='', logDir=''))
+    cfg = build_smoke_config(args)
     validate_performance_config(cfg, True)
     seed_everything(cfg.REPRODUCIBILITY.SEED, cfg.REPRODUCIBILITY.USE_DETERMINISTIC_ALGORITHMS,
                     cfg.REPRODUCIBILITY.WARN_ONLY)
     torch.backends.cudnn.benchmark = cfg.CUDNN.BENCHMARK
     torch.backends.cudnn.deterministic = cfg.CUDNN.DETERMINISTIC
+    torch.backends.cuda.matmul.allow_tf32 = cfg.REPRODUCIBILITY.ALLOW_TF32
     torch.backends.cudnn.allow_tf32 = cfg.REPRODUCIBILITY.ALLOW_TF32
     torch.set_float32_matmul_precision(cfg.REPRODUCIBILITY.MATMUL_PRECISION)
     model = get_pose_net(cfg, is_train=True).cuda()
