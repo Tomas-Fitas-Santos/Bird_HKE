@@ -194,9 +194,17 @@ def main():
     for scenario in dict.fromkeys(args.scenarios):
         source_root = root/SCENARIOS[scenario]
         annot = source_root/'annot'
-        files = sorted(annot.glob('*.json'))
+        # Only actual pose splits; split_manifest.json and other metadata
+        # are not lists of image annotations. Prioritize training and validation.
+        split_names = ('train', 'val', 'calibration', 'test')
+        files = [annot / (name + '.json') for name in split_names
+                 if (annot / (name + '.json')).is_file()]
         if not files:
-            raise FileNotFoundError(f'No annotation JSON files in {annot}')
+            raise FileNotFoundError(f'No pose annotation splits in {annot}')
+        if not args.pilot:
+            for name in ('train', 'val'):
+                if not (annot / (name + '.json')).is_file():
+                    raise FileNotFoundError(f'Missing required split: {annot / (name + ".json")}')
         if args.pilot:
             files = [p for p in files if p.stem == args.pilot_split]
             if not files:
