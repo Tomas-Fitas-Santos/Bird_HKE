@@ -16,11 +16,11 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "Bird_HKE"))
-from model_paths import run_directory, run_relative
+from model_paths import STRUCTURED_CONFIG_STEMS, run_directory, run_relative
 from tools.prepare_video_evaluation import ConfigLoader, sha256
 from tools.complete_video_batch import atomic_json, verified_output_row
 
-VARIANTS = {"cg": "hr-mamba-cg-structured", "sum": "hr-mamba-sum-structured"}
+VARIANTS = {stem.rsplit("_", 1)[0]: model for stem, model in STRUCTURED_CONFIG_STEMS.items() if stem.endswith("_FD")}
 
 
 def read(path):
@@ -34,6 +34,7 @@ def main():
     parser.add_argument("--scenario", choices=["OS", "CS", "FD"], default="FD")
     parser.add_argument("--weights", type=Path)
     parser.add_argument("--browser-video", action="store_true")
+    parser.add_argument("--no-dashboard", action="store_true", help="Defer dashboard rebuild until all selected models finish")
     args = parser.parse_args()
     batch = args.batch.resolve()
     run = read(batch / "run_config.json")
@@ -109,6 +110,8 @@ def main():
         entries[key] = entry
         atomic_json(registry, entries)
         print(f"VERIFIED {len(entry['completed_videos'])}/{len(run['videos'])}: {name}", flush=True)
+    if args.no_dashboard:
+        return
     cmd = [sys.executable, str(ROOT / "Bird_HKE/tools/build_video_dashboard.py"), "--batch", str(batch)]
     if args.browser_video:
         cmd.append("--browser-video")
