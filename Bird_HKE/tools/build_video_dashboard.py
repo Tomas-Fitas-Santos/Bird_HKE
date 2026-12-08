@@ -53,6 +53,7 @@ def video_preview(path: Path, browser_video: bool) -> Path:
 
 METRICS = (
     ("PCK@0.01_mean", "PCK@0.01", "%", "higher"),
+    ("PCK@0.01_occluded_mean", "PCK@0.01 occluded", "%", "higher"),
     ("prediction_coverage", "Prediction coverage", "%", "higher"),
     ("NME_valid_predictions", "NME (valid predictions)", "ratio", "lower"),
     ("PCK@0.03_mean", "PCK@0.03", "%", "higher"),
@@ -65,6 +66,7 @@ METRICS = (
     ("velocity_error", "Velocity error", "px/s", "lower"),
     ("acceleration_error", "Acceleration error", "px/s²", "lower"),
     ("PCK_AUC", "PCK AUC (0.01–0.20)", "area", "higher"),
+    ("PCK_AUC_occluded", "PCK AUC occluded (0.01–0.20)", "area", "higher"),
 )
 GT_METRICS = {key for key, _, _, _ in METRICS if key not in ("normalized_jitter", "prediction_coverage")}
 
@@ -232,7 +234,7 @@ def build_index(batch: Path, browser_video: bool = False) -> dict:
                for name in ("run_results_summary.csv", "run_results_average.csv",
                             "hypothesis_OS_vs_CS.csv", "hypothesis_FD_HRNet.csv",
                             "video_manifest.json", "jitter_recalculation_manifest.json", "jitter_epsilon_sensitivity.csv", "launcher.log",
-                            "additional_dashboard_runs.json")
+                            "additional_dashboard_runs.json", "occluded_metrics_manifest.json")
                if available(batch / name)]
     return {"videos": videos, "records": records, "reports": reports, "batch": batch.name, "metrics": METRICS}
 

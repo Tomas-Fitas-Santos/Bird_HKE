@@ -518,7 +518,7 @@ def plot_pck_threshold_curve(pck_dict, thresholds, metrics, results_dir, label):
     print(f'Saved: {save_path}')
 
 
-def _evaluate_split(poses, gt_annotations, results_dir, fps, label='Initial', pred_bboxes=None):
+def _evaluate_split(poses, gt_annotations, results_dir, fps, label='Initial', pred_bboxes=None, *, write_outputs=True):
     thresholds = [0.01, 0.03, 0.05, 0.10, 0.15, 0.20]
     poses = np.asarray(poses, dtype=float)
     if poses.shape != (len(gt_annotations), 4, 2):
@@ -585,10 +585,11 @@ def _evaluate_split(poses, gt_annotations, results_dir, fps, label='Initial', pr
     dt = 1.0 / float(fps) if fps else 1.0
     metrics.update(_temporal_metrics(poses, gt_seq, dt, gt_vis_seq))
 
-    if pck_frame[0.05]:
-        plot_pck_per_frame(pck_frame[0.05], results_dir, label)
-    plot_pck_threshold_curve(pck, thresholds, metrics, results_dir, label)
-    save_metrics(metrics, results_dir, label)
+    if write_outputs:
+        if pck_frame[0.05]:
+            plot_pck_per_frame(pck_frame[0.05], results_dir, label)
+        plot_pck_threshold_curve(pck, thresholds, metrics, results_dir, label)
+        save_metrics(metrics, results_dir, label)
     return metrics
 
 
