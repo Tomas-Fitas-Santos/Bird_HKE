@@ -8,6 +8,36 @@ from types import ModuleType, SimpleNamespace
 from comparison_models.additional_baselines import BASELINES
 
 
+
+def register_runtime_hook():
+    """Preserve the RNG checkpoint protocol without forcing the kernel policy."""
+    import torch
+    from mmengine.registry import HOOKS
+    from comparison_models.common.additional_fd_protocol import BirdGazeFDRNGCheckpointHook
+
+    if 'HRVMambaRNGCheckpointHook' in HOOKS.module_dict:
+        return
+
+    @HOOKS.register_module()
+    class HRVMambaRNGCheckpointHook(BirdGazeFDRNGCheckpointHook):
+        def before_run(self, runner):
+            # Preserve the shared numerical policy except for determinism,
+            # which is explicitly selected by the HRVMamba config/benchmark.
+            deterministic = bool(runner.cfg.randomness.deterministic)
+            torch.backends.cuda.matmul.allow_tf32 = False
+            torch.backends.cudnn.allow_tf32 = False
+            torch.backends.cudnn.benchmark = False
+            torch.backends.cudnn.deterministic = deterministic
+            torch.use_deterministic_algorithms(deterministic, warn_only=False)
+
+        def before_train(self, runner):
+            expected = bool(runner.cfg.randomness.deterministic)
+            actual = torch.are_deterministic_algorithms_enabled()
+            if actual != expected or torch.backends.cudnn.deterministic != expected:
+                raise RuntimeError(f'HRVMamba runtime determinism mismatch: expected {expected}')
+            runner.logger.info(f'HRVMamba CUDA determinism verified: {actual}')
+
+
 def register_backbone():
     import torch  # Load the PyTorch libraries before its CUDA extensions.
     import DCNv4
