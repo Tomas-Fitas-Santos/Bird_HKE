@@ -96,13 +96,19 @@ fi
 
 run_dir_for() {
   local model="${1%%:*}" scenario="${1##*:}"
-  "$PYTHON" -m model_paths --model "$model" --scenario "$scenario" --seed 2026
+  if [[ "$model" == rtmpose-l || "$model" == hrvmamba-base || "$model" == hrformer-b ]]; then
+    [ "$scenario" = FD ] || return 1
+    "$PYTHON" -m comparison_models.additional_baselines --run-dir "$model"
+  else
+    "$PYTHON" -m model_paths --model "$model" --scenario "$scenario" --seed 2026
+  fi
 }
 
 run_done() {
   local spec="$1" dir
   dir="$(run_dir_for "$spec")" || return 1
-  if [[ "$spec" == rtmpose-m:* ]]; then
+  if [[ "$spec" == rtmpose-m:* || "$spec" == rtmpose-l:* ||
+        "$spec" == hrvmamba-base:* || "$spec" == hrformer-b:* ]]; then
     [ -f "$dir/epoch_100.pth" ]
   else
     [ -f "$dir/final_model.pth" ]
@@ -119,6 +125,13 @@ if [ "$STATUS_ONLY" -eq 1 ]; then
       fi
     done
   done
+  for model in hrvmamba-base rtmpose-l hrformer-b; do
+    dir="$(run_dir_for "$model:FD")" || die "cannot resolve $model"
+    if   run_done "$model:FD"; then echo "DONE     $model  FD  $dir"
+    elif [ -d "$dir" ];        then echo "PARTIAL  $model  FD  $dir"
+    else                           echo "PENDING  $model  FD"
+    fi
+  done
   echo "----- end of status report -----"
   exit 0
 fi
@@ -134,8 +147,11 @@ DUPES="$(printf '%s\n' "$ALL_SPECS" | sort | uniq -d)"
 # --- pre-flight: refuse before tmux exists, not halfway through a lane ------
 for spec in $ALL_SPECS; do
   model="${spec%%:*}"; scenario="${spec##*:}"
-  case "$model" in rtmpose-m|vitpose-b|posebh-b) ;; *) die "unknown model $model" ;; esac
+  case "$model" in rtmpose-m|vitpose-b|posebh-b|rtmpose-l|hrvmamba-base|hrformer-b) ;; *) die "unknown model $model" ;; esac
   case "$scenario" in FD|OS|CS) ;; *) die "unknown scenario $scenario" ;; esac
+  case "$model" in
+    rtmpose-l|hrvmamba-base|hrformer-b) [ "$scenario" = FD ] || die "$model supports only FD" ;;
+  esac
   if [ "$DRY_RUN" -eq 0 ]; then
     case "$model" in
       rtmpose-m) [ -n "${RTMPOSE_ENV_PREFIX:-}" ] || "$PYTHON" -m comparison_models.common.unified_environment || die "Activate the verified unified Conda environment or set RTMPOSE_ENV_PREFIX" ;;
@@ -182,6 +198,11 @@ for i in "${!LANE_GPU[@]}"; do
   [ -z "${LD_LIBRARY_PATH:-}" ] || printf 'export LD_LIBRARY_PATH=%q\n' "$LD_LIBRARY_PATH" >> "$lane"
   printf 'export BIRD_HKE_TRAINED_MODELS_ROOT=%q\n' "$BIRD_HKE_TRAINED_MODELS_ROOT" >> "$lane"
   printf 'cd %q\n' "$ROOT" >> "$lane"
+  for setting in RTMPOSE_L_ENV_PREFIX HRVMAMBA_ENV_PREFIX HRFORMER_ENV_PREFIX BIRD_HKE_FD_MICROBATCH BIRDGAZE_DATASET_ROOT; do
+    if [ -n "${!setting:-}" ]; then
+      printf 'export %s=%q\n' "$setting" "${!setting}" >> "$lane"
+    fi
+  done
   for spec in ${LANE_SPECS[$i]}; do
     model="${spec%%:*}"; scenario="${spec##*:}"
     run_done "$spec" && continue

@@ -122,9 +122,9 @@ def check_export(scenario: str, root: Path, dataset: Path) -> None:
                 "rerun the converter.")
 
 
-def main() -> None:
+def main(*, baseline=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scenario", default="FD", choices=SCENARIOS.keys())
+    parser.add_argument("--scenario", default="FD", choices=("FD",) if baseline else SCENARIOS.keys())
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--resume", action="store_true",
                        help="Resume the latest matching epoch checkpoint")
@@ -136,18 +136,23 @@ def main() -> None:
 
     if int(os.environ.get("WORLD_SIZE", "1")) != 1:
         parser.error("Only single-process single-GPU training is supported")
-    config = ROOT / "comparison_models/rtmpose/birdgaze_rtmpose_m.py"
+    name = baseline.name if baseline else "RTMPose-M"
+    config = baseline.config if baseline else ROOT / "comparison_models/rtmpose/birdgaze_rtmpose_m.py"
     dataset = Path(os.environ.get(
         "BIRDGAZE_DATASET_ROOT",
         str(ROOT / "BirdGaze_v2" / SCENARIOS[args.scenario])
     )).resolve()
-    work = run_directory("rtmpose-m", args.scenario, 2026, ROOT)
+    work = baseline.run_dir() if baseline else run_directory("rtmpose-m", args.scenario, 2026, ROOT)
     manifest_path = work / "birdgaze_training_recipe.json"
 
     try:
         upstream = require_pinned_upstream(ROOT)
         check_export(args.scenario, ROOT, dataset)
         current = recipe(args.scenario, ROOT, config, dataset)
+        if baseline:
+            from comparison_models.common.additional_fd import additional_recipe
+            baseline.verify_source()
+            current = additional_recipe(current, baseline, dataset)
     except (RuntimeError, FileNotFoundError) as exc:
         parser.error(str(exc))
 
@@ -165,17 +170,24 @@ def main() -> None:
     overlay = ROOT / ".external_pose_sources" / "rtmpose_birdgaze_overlay"
     env["PYTHONPATH"] = os.pathsep.join(
         (str(overlay), str(ROOT), str(upstream), env.get("PYTHONPATH", "")))
-    print(f"RTMPose-M {args.scenario} recipe SHA256:",
+    validation_command = [sys.executable, "-m", "comparison_models.rtmpose.validate_fd", "--mode", "gpu"]
+    if baseline:
+        from comparison_models.additional_baselines import BASELINES
+        env["BIRDGAZE_DATASET_ROOT"] = str(dataset)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"  # upstream HRVMamba tracks generated caches
+        env["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"] = "1"  # trusted local RNG-bearing checkpoints
+        validation_command = [sys.executable, "-m", "comparison_models.common.additional_fd",
+                              "--model", next(key for key, value in BASELINES.items() if value == baseline)]
+    print(f"{name} {args.scenario} recipe SHA256:",
           hashlib.sha256(json.dumps(current, sort_keys=True).encode()).hexdigest(),
           flush=True)
-    print("RTMPose-M CUDA determinism: CUBLAS_WORKSPACE_CONFIG=",
+    print(f"{name} CUDA determinism: CUBLAS_WORKSPACE_CONFIG=",
           env["CUBLAS_WORKSPACE_CONFIG"], flush=True)
 
     # Perform the real-data/GPU check before any definitive run directory is
     # created. The checks are isolated to their own Python process.
     subprocess.run(
-        [sys.executable, "-m", "comparison_models.rtmpose.validate_fd",
-         "--mode", "gpu"],
+        validation_command,
         cwd=ROOT, env=env, check=True,
     )
     if args.check_only:
@@ -212,7 +224,7 @@ def main() -> None:
     ]
     if args.resume:
         command.append("--resume")
-    print(f"Starting {'resume' if args.resume else 'new'} RTMPose-M {args.scenario} run.",
+    print(f"Starting {'resume' if args.resume else 'new'} {name} {args.scenario} run.",
           "Checkpoint directory:", work, flush=True)
     subprocess.run(command, cwd=ROOT, env=env, check=True)
 

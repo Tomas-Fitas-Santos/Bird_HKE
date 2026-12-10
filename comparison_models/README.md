@@ -1,5 +1,7 @@
 # External comparison models
 
+For HRVMamba-Base, RTMPose-L and HRFormer-B, see the [additional FD baseline recipes and Cluster 2 commands](ADDITIONAL_FD_BASELINES.md).
+
 This package holds the **three external pose-estimation baselines** used to
 compare against the original Bird_HKE research models. It is deliberately a
 separate group: trainers and checkpoint trees are separate, while video inference uses the common Bird_HKE pipeline.

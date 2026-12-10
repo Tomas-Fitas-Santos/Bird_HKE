@@ -31,6 +31,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from comparison_models.additional_baselines import BASELINES
 from comparison_models.registry import (
     COMPARISON_MODELS, ROOT, SCENARIOS, ComparisonModel, resolve_scenarios,
 )
@@ -40,6 +41,7 @@ ENVIRONMENT_VARIABLES = {
     "rtmpose-m": "RTMPOSE_ENV_PREFIX",
     "vitpose-b": "VITPOSE_ENV_PREFIX",
     "posebh-b": "POSEBH_ENV_PREFIX",
+    **{model_id: spec.environment_variable for model_id, spec in BASELINES.items()},
 }
 
 
@@ -59,19 +61,24 @@ def interpreter_for(model: ComparisonModel) -> Path | None:
     current = Path(sys.executable)
     from comparison_models.common.unified_environment import is_unified_environment
     # Explicit model-specific overrides retain priority for historical runs.
-    if not os.environ.get(ENVIRONMENT_VARIABLES.get(model.model_id, "")) and is_unified_environment(Path(sys.prefix)):
-        return current
-    if model.environment_marker in str(current).lower() or \
-            model.environment_marker in str(current.resolve()).lower():
-        return current
     override = os.environ.get(ENVIRONMENT_VARIABLES.get(model.model_id, ""), "")
+    if not override and not model.requires_separate_environment and is_unified_environment(Path(sys.prefix)):
+        return current
+    if (not override or model.model_id not in BASELINES) and (model.environment_marker in str(current).lower() or
+                         model.environment_marker in str(current.resolve()).lower()):
+        return current
     candidate = override or model.environment_hint
     if not candidate:
         return None
     path = Path(candidate)
     for probe in ((path / "bin" / "python"), (path / "Scripts" / "python.exe"), path):
-        if probe.is_file():
-            return probe
+        try:
+            if probe.is_file():
+                return probe
+        except OSError:
+            # A Linux venv symlink on an NTFS-mounted checkout is inaccessible
+            # from native Windows. Report that interpreter as unavailable.
+            continue
     return None
 
 
@@ -155,6 +162,8 @@ def cmd_preflight(args) -> int:
                 "OS": "birdgaze_original_subset",
                 "CS": "birdgaze_corrected_subset",
             }[scenario]
+            if model.model_id in BASELINES and os.environ.get("BIRDGAZE_DATASET_ROOT"):
+                dataset = Path(os.environ["BIRDGAZE_DATASET_ROOT"]).resolve()
             present = all((dataset / "annot" / f"{split}.json").is_file()
                           for split in ("train", "val"))
             print(f"  {scenario}: source annotations "
@@ -162,6 +171,10 @@ def cmd_preflight(args) -> int:
             if not present:
                 failures.append(f"{model.model_id}/{scenario}: missing "
                                 f"{dataset / 'annot'}")
+        if model.model_id in BASELINES:
+            spec = BASELINES[model.model_id]
+            if not (spec.checkout / spec.source_config).is_file():
+                failures.append(f"{model.model_id}: official source config missing; run {model.setup_script}")
         if model.requires_mmpose:
             upstream = ROOT / ".external_pose_sources" / "rtmpose"
             overlay = ROOT / ".external_pose_sources" / "rtmpose_birdgaze_overlay"
@@ -172,7 +185,7 @@ def cmd_preflight(args) -> int:
             if not (overlay / "manifest.json").is_file():
                 failures.append(
                     f"{model.model_id}: MMPose import overlay missing; run "
-                    f"bash {model.setup_script} --repair")
+                    "bash comparison_models/scripts/setup_rtmpose_torch27.sh --repair")
         # Ask the model's own interpreter whether its imports resolve. This is
         # the only way to check MMPose without importing it in this process.
         code = (

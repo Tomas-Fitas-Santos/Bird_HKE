@@ -14,6 +14,7 @@ import subprocess
 import sys
 import unittest
 
+from comparison_models.additional_baselines import BASELINES
 from comparison_models.registry import COMPARISON_MODELS, ROOT, SCENARIOS
 from comparison_models.cli import interpreter_for
 from unittest.mock import patch
@@ -45,14 +46,15 @@ def module_source(dotted: str) -> str:
 
 
 class RegistryTests(unittest.TestCase):
-    def test_three_models_are_discoverable(self):
+    def test_six_models_are_discoverable(self):
         self.assertEqual(set(COMPARISON_MODELS.ids()),
-                         {"rtmpose-m", "vitpose-b", "posebh-b"})
+                         {"rtmpose-m", "vitpose-b", "posebh-b", "rtmpose-l", "hrvmamba-base", "hrformer-b"})
 
     def test_legacy_model_environment_hints_remain_distinct(self):
-        environments = {m.environment_hint for m in COMPARISON_MODELS.models.values()}
+        legacy = [model for key, model in COMPARISON_MODELS.models.items() if key not in BASELINES]
+        environments = {model.environment_hint for model in legacy}
         self.assertEqual(len(environments), 3, environments)
-        for model in COMPARISON_MODELS.models.values():
+        for model in legacy:
             self.assertNotEqual(model.environment_hint, "")
             # Keep the historical isolated interpreter hints for reproduction.
             self.assertNotIn("bird_hke-cu128", model.environment_hint)
@@ -63,10 +65,12 @@ class RegistryTests(unittest.TestCase):
     def test_models_have_distinct_entry_points_and_output_roots(self):
         for attribute in ("train_module", "output_root", "probe_root", "package"):
             values = [getattr(m, attribute) for m in COMPARISON_MODELS.models.values()]
-            self.assertEqual(len(set(values)), 3, f"{attribute} is not distinct")
+            self.assertEqual(len(set(values)), len(values), f"{attribute} is not distinct")
         for model in COMPARISON_MODELS.models.values():
             from model_paths import model_root
-            self.assertEqual(Path(model.output_root), model_root(model.model_id))
+            expected = (BASELINES[model.model_id].run_dir().parents[1]
+                        if model.model_id in BASELINES else model_root(model.model_id))
+            self.assertEqual(Path(model.output_root), expected)
             self.assertNotIn("_Training_Probes", model.output_root)
             self.assertIn("_Training_Probes", model.probe_root)
 
@@ -91,7 +95,7 @@ class RegistryTests(unittest.TestCase):
 
 
 class LayoutTests(unittest.TestCase):
-    def test_all_three_packages_exist(self):
+    def test_all_registered_packages_exist(self):
         for model in COMPARISON_MODELS.models.values():
             package = REPO / model.package
             self.assertTrue((package / "__init__.py").is_file(), package)
@@ -270,6 +274,8 @@ class CliSafetyTests(unittest.TestCase):
                "POSEBH_ENV_PREFIX": str(REPO / "does-not-exist"),
                "RTMPOSE_ENV_PREFIX": str(REPO / "does-not-exist")}
         import os
+        env.update({spec.environment_variable: str(REPO / "does-not-exist")
+                    for spec in BASELINES.values()})
         full = dict(os.environ, **env)
         result = subprocess.run(
             [sys.executable, "-m", "comparison_models.cli", "preflight",

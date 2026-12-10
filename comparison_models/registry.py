@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 from model_paths import model_root, trained_models_root
+from comparison_models.additional_baselines import BASELINES
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -50,6 +51,7 @@ class ComparisonModel:
     #: Extra shell setup script that creates the isolated environment.
     setup_script: str = ""
     notes: str = ""
+    requires_separate_environment: bool = False
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,26 @@ class Registry:
             raise KeyError(
                 f"Unknown comparison model {value!r}; "
                 f"choose one of {', '.join(self.ids())} or 'all'") from None
+
+
+def _additional_records():
+    for model_id, spec in BASELINES.items():
+        package = f"comparison_models/{spec.package}"
+        module = f"comparison_models.{spec.package}.train"
+        hint = (str(ROOT / ".external_pose_sources" / spec.environment_marker)
+                if spec.isolated else "/home/students/conda-envs/rtmpose-torch27-venv")
+        yield model_id, ComparisonModel(
+            model_id=model_id, display_name=spec.name, package=package,
+            environment_marker=spec.environment_marker,
+            environment_hint=hint, smoke_module=module, train_module=module,
+            output_root=str(spec.run_dir().parents[1]),
+            probe_root=str(trained_models_root() / "External_Baselines/_Training_Probes" / spec.name),
+            upstream_repository=spec.upstream, upstream_revision=spec.revision,
+            scenarios=("FD",), requires_mmpose=True,
+            setup_script=f"comparison_models/scripts/{spec.setup_script}",
+            notes="Full Dataset only, from scratch, seed 2026.",
+            requires_separate_environment=spec.isolated,
+        )
 
 
 COMPARISON_MODELS = Registry({
@@ -119,6 +141,7 @@ COMPARISON_MODELS = Registry({
         notes="PoseBH architecture adapted to one BirdGaze scenario per run; "
               "it is not the multi-dataset PoseBH paper configuration.",
     ),
+    **dict(_additional_records()),
 })
 
 
