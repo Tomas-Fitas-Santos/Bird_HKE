@@ -1,0 +1,23 @@
+% Requires \usepackage{booktabs}
+\begin{table}[htbp]
+\centering
+\caption{Pose-network complexity per FP32 forward with uncertainty heads disabled.}
+\label{tab:birdhke-complexity}
+\begin{tabular}{lrrr}
+\toprule
+Model & Trainable Parameters (M) & GFLOPs & GMACs \\
+\midrule
+HRNet-W32$^{\dagger}$ & 28.54 & 20.53 & 10.19 \\
+VHR-BirdPose$^{\dagger}$ & 107.20 & 205.97 & 102.54 \\
+ViTPose-B$^{\dagger}$ & 85.87 & 46.71 & 23.28 \\
+RTMPose-M$^{\dagger}$ & 13.14 & 5.10 & 2.51 \\
+PoseBH-B$^{\dagger}$ & 94.47 & 55.85 & 27.84 \\
+HRNet-GAU-SimCC & 30.27 & 20.55 & 10.20 \\
+HR-MambaVision & 61.47 & 27.45 & 13.63 \\
+HR-MambaViT & 53.07 & 73.68 & 36.52 \\
+HR-Mamba (Sum) & 32.56 & 24.93 & 12.31 \\
+HR-Mamba (Concat-Gate) & 32.83 & 25.49 & 12.58 \\
+\bottomrule
+\end{tabular}
+\par\smallskip{\footnotesize $^{\dagger}$ Provisional configuration-based measurement. Evaluated checkpoint unavailable.}
+\end{table}

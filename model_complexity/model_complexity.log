@@ -1,0 +1,29 @@
+2026-12-10 01:53:36,102 INFO Profiling HRNet-W32
+2026-12-10 01:53:36,405 WARNING hrnet-w32: using the recorded architecture with initialized weights
+2026-12-10 01:53:38,486 INFO HRNet-W32 provisional trainable=28535684 MACs=10191634432 FLOPs=20525216832
+2026-12-10 01:53:38,664 INFO Profiling VHR-BirdPose
+2026-12-10 01:53:39,391 WARNING vhr-birdpose: using the recorded architecture with initialized weights
+2026-12-10 01:53:40,621 INFO VHR-BirdPose provisional trainable=107203548 MACs=102541819904 FLOPs=205974600768
+2026-12-10 01:53:40,622 WARNING VHR-BirdPose: `torch.backends.cuda.sdp_kernel()` is deprecated. In the future, this context manager will be removed. Please see `torch.nn.attention.sdpa_kernel()` for the new context manager, with updated signature.
+2026-12-10 01:53:40,831 INFO Profiling ViTPose-B
+2026-12-10 01:53:41,861 WARNING vitpose-b: using the recorded architecture with initialized weights
+2026-12-10 01:53:42,228 INFO ViTPose-B provisional trainable=85871620 MACs=23278387200 FLOPs=46714606080
+2026-12-10 01:53:42,383 INFO Profiling RTMPose-M
+2026-12-10 01:53:49,912 WARNING rtmpose-m: using the recorded architecture with initialized weights
+2026-12-10 01:53:51,116 INFO RTMPose-M provisional trainable=13135246 MACs=2512772096 FLOPs=5097346600
+2026-12-10 01:53:51,116 WARNING RTMPose-M: ``MultiScaleDeformableAttention`` has been moved to ``mmcv.ops.multi_scale_deform_attn``, please change original path ``from mmcv.cnn.bricks.transformer import MultiScaleDeformableAttention`` to ``from mmcv.ops.multi_scale_deform_attn import MultiScaleDeformableAttention``
+2026-12-10 01:53:51,117 WARNING RTMPose-M: `torch.cuda.amp.autocast(args...)` is deprecated. Please use `torch.amp.autocast('cuda', args...)` instead.
+2026-12-10 01:53:51,117 WARNING RTMPose-M: pkg_resources is deprecated as an API. See https://setuptools.pypa.io/en/latest/pkg_resources.html
+2026-12-10 01:53:51,299 INFO Profiling PoseBH-B
+2026-12-10 01:53:52,395 WARNING posebh-b: using the recorded architecture with initialized weights
+2026-12-10 01:53:53,026 INFO PoseBH-B provisional trainable=94473796 MACs=27837595648 FLOPs=55852751744
+2026-12-10 01:53:53,223 INFO Profiling HRNet-GAU-SimCC
+2026-12-10 01:53:54,810 INFO HRNet-GAU-SimCC verified trainable=30274696 MACs=10202785792 FLOPs=20547618432
+2026-12-10 01:53:55,038 INFO Profiling HR-MambaVision
+2026-12-10 01:53:57,528 INFO HR-MambaVision verified trainable=61473165 MACs=13631754624 FLOPs=27453418640
+2026-12-10 01:53:57,744 INFO Profiling HR-MambaViT
+2026-12-10 01:53:59,819 INFO HR-MambaViT verified trainable=53074317 MACs=36522729472 FLOPs=73680716064
+2026-12-10 01:54:00,054 INFO Profiling HR-Mamba (Sum)
+2026-12-10 01:54:01,709 INFO HR-Mamba (Sum) verified trainable=32562573 MACs=12305866752 FLOPs=24932954400
+2026-12-10 01:54:01,928 INFO Profiling HR-Mamba (Concat-Gate)
+2026-12-10 01:54:03,658 INFO HR-Mamba (Concat-Gate) verified trainable=32831121 MACs=12578496512 FLOPs=25487157536
