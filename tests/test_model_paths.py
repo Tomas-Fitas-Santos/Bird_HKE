@@ -4,7 +4,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from model_paths import MODEL_FOLDERS, run_relative, run_directory, resolve_config_path, trained_models_root
+from model_paths import (
+    MODEL_FOLDERS, FINAL_MODEL_IDS, FINAL_EXTERNAL_MODELS, FINAL_INTERNAL_MODELS,
+    model_relative, run_relative, run_directory, resolve_config_path, trained_models_root,
+)
 
 
 class ModelStorageTests(unittest.TestCase):
@@ -34,11 +37,41 @@ class ModelStorageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"BIRD_HKE_TRAINED_MODELS_ROOT": ""}):
             root = Path(directory).resolve()
             self.assertEqual(run_directory("hrnet-w32", "FD", repo_root=root),
-                             root / "Bird_HKE/trained_models/HRNet-W32/FD/seed_2026")
+                             root / "Bird_HKE/trained_models/External_Baselines/HRNet-W32/FD/seed_2026")
             old = root / "old_run/checkpoint.pth"
             self.assertEqual(resolve_config_path(str(old), 2027, root), str(old))
             legacy = "Bird_HKE/trained_models/BirdGaze_Full_Original_Dataset/HRNet_w32_birdgaze/repro_v3/uncertainty/seed_2026"
             self.assertEqual(Path(resolve_config_path(legacy, 2027, root)), Path(legacy))
+
+    def test_hrnet_migration_preserves_historical_video_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            with patch.dict(os.environ, {"BIRD_HKE_TRAINED_MODELS_ROOT": directory}):
+                legacy = root / "HRNet-W32"
+                canonical = root / "External_Baselines/HRNet-W32"
+                self.assertEqual(model_relative("hrnet-w32"), Path("External_Baselines/HRNet-W32"))
+                self.assertEqual(run_relative("hrnet-w32", "FD"), Path("HRNet-W32/FD/seed_2026"))
+                self.assertEqual(run_directory("hrnet-w32", "FD"), canonical / "FD/seed_2026")
+                legacy.mkdir()
+                self.assertEqual(run_directory("hrnet-w32", "FD"), legacy / "FD/seed_2026")
+                canonical.parent.mkdir()
+                legacy.rename(canonical)
+                for name in ("HRNet-W32", "External_Baselines/HRNet-W32"):
+                    value = f"Bird_HKE/trained_models/{name}/CS/seed_2026/model_best.pth"
+                    self.assertEqual(Path(resolve_config_path(value, 2027)),
+                                     canonical / "CS/seed_2027/model_best.pth")
+                video = "Bird_HKE/videos_experiments/HRNet-W32/FD/seed_2026"
+                self.assertEqual(Path(resolve_config_path(video, 2026, root)), root / video)
+
+    def test_final_manuscript_scope(self):
+        self.assertEqual(len(FINAL_MODEL_IDS), 13)
+        self.assertEqual(len(set(FINAL_MODEL_IDS)), 13)
+        self.assertEqual(len(FINAL_EXTERNAL_MODELS), 8)
+        self.assertEqual(len(FINAL_INTERNAL_MODELS), 5)
+        self.assertIn("hrnet-w32", FINAL_EXTERNAL_MODELS)
+        self.assertNotIn("hr-mamba-sum", FINAL_MODEL_IDS)
+        for model in FINAL_EXTERNAL_MODELS:
+            self.assertEqual(model_relative(model).parts[0], "External_Baselines")
 
     def test_bad_identifiers_rejected(self):
         for model, scenario, seed in (("../escape", "FD", 2026), ("hrnet-w32", "../FD", 2026), ("hrnet-w32", "FD", -1)):
