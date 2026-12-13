@@ -42,6 +42,7 @@ MODELS = {
     'hr-mamba-sum-structured': ('HR-Mamba (Sum)', 'supplemental_sum_structured_{scenario}'),
     'hr-mamba-cg-structured': ('HR-Mamba (Concat-Gate)', 'supplemental_cg_structured_{scenario}'),
 }
+ADDITIONAL_MMPPOSE_MODELS = {'rtmpose-l', 'hrformer-b', 'hrvmamba-base'}
 AUX_STRUCTURED = ('head.local_aux.', 'head.global_aux.')
 AUX_POSEBH = ('proto_deconvs.', 'proto_neck.', 'proto_head.')
 DEFAULT_BATCH = PROJECT / 'videos_experiments/quantitative_evaluation/20261201_024000'
@@ -180,7 +181,7 @@ def build(model_id, path, checkpoint, digest, allow_missing, metadata):
 def parameters(model, model_id, visits):
     rows = defaultdict(Counter)
     frozen = {}
-    aux = AUX_STRUCTURED if MODELS[model_id][1].startswith('supplemental_') else ()
+    aux = AUX_STRUCTURED if model_id in MODELS and MODELS[model_id][1].startswith('supplemental_') else ()
     supervision = AUX_POSEBH if model_id == 'posebh-b' else aux
     for name, param in model.named_parameters(remove_duplicate=True):
         count = param.numel()
@@ -211,7 +212,7 @@ def parameters(model, model_id, visits):
 
 
 def pose_forward(model, model_id, tensor):
-    if model_id == 'rtmpose-m':
+    if model_id == 'rtmpose-m' or model_id in ADDITIONAL_MMPPOSE_MODELS:
         # The pinned head's predict path calls forward for each branch, then
         # flips/averages the logits and decodes. This is one network branch.
         return model.head(model.extract_feat(tensor))
@@ -219,8 +220,8 @@ def pose_forward(model, model_id, tensor):
 
 
 def validate_output(model_id, result):
-    if model_id == 'rtmpose-m':
-        pose = result
+    if model_id == 'rtmpose-m' or model_id in ADDITIONAL_MMPPOSE_MODELS:
+        pose = (result,) if torch.is_tensor(result) else result
     elif isinstance(result, dict):
         if 'simcc_x' in result:
             pose = (result['simcc_x'], result['simcc_y'])
@@ -262,6 +263,7 @@ def profile(model, model_id, device, metadata, result):
     ]
     result['unsupported_operations'] = dict(audit.unsupported)
     result['selective_scans'] = audit.scans
+    result['hrvmamba_kernels'] = audit.hrvmamba_kernels
     actual_scans = [tuple(s[k] for k in ('module', 'batch', 'length', 'channels', 'states'))
                     for s in audit.scans]
     result['scan_dimensions_match_module_hooks'] = actual_scans == audit.expected_scans
@@ -301,11 +303,23 @@ def profile(model, model_id, device, metadata, result):
         raise RuntimeError(f'Unaccounted operators: {dict(audit.unsupported)}')
     if not result['scan_dimensions_match_module_hooks']:
         raise RuntimeError('Observed selective scans differ from Mamba module visits')
+    if model_id == 'hrvmamba-base':
+        counts = Counter(k['kernel'] for k in audit.hrvmamba_kernels)
+        expected = len(audit.expected_scans)
+        if not expected or any(counts[k] != expected for k in ('dcnv4', 'cross_scan', 'cross_merge')):
+            raise RuntimeError(f'HRVMamba custom kernel coverage mismatch: {counts}; expected {expected} each')
+        # All three custom operators must be recorded for each observed SS2D.
+        for module, _, _, _, _ in audit.expected_scans:
+            if sum(k['module'] == module and k['kernel'] == 'cross_scan' for k in audit.hrvmamba_kernels) != 1 or \
+                    sum(k['module'] == module and k['kernel'] == 'cross_merge' for k in audit.hrvmamba_kernels) != 1 or \
+                    sum(k['module'].startswith(module + '.') and k['kernel'] == 'dcnv4' for k in audit.hrvmamba_kernels) != 1:
+                raise RuntimeError(f'Incomplete HRVMamba custom operator coverage at {module}')
     result['macs'] = sum(row['macs'] for row in result['operations'])
     result['scalar_flops'] = sum(row['scalar_flops'] for row in result['operations'])
     result['flops'] = 2 * result['macs'] + result['scalar_flops']
-    result['video_forward_only_macs'] = result['macs'] * metadata['video_network_forwards']
-    result['video_forward_only_flops'] = result['flops'] * metadata['video_network_forwards']
+    forwards = metadata.get('video_network_forwards')
+    result['video_forward_only_macs'] = result['macs'] * forwards if forwards is not None else None
+    result['video_forward_only_flops'] = result['flops'] * forwards if forwards is not None else None
 
 
 def archived_results(batch, model_id, scenario, result):
