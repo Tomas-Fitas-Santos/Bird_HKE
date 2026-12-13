@@ -21,11 +21,13 @@ def dose_case(g,meta,rng,reps,kinds,batch_reps=8):
     if not ncentres:
         raise ValueError("No 13-frame centres")
     mask=fixed[:,None,None,:]
-    rows=[];curves=[];steps=[];denom_rows=[]
+    rows=[];curves=[];steps=[];denom_rows=[];failure_rows=[]
     for kind in kinds:
         samples={k:[] for k in METRICS}
         denominators={k:[] for k in ("chord","context","reg3","reg5")}
         numerator=[];actual=[]
+        diag_keys=("nj","nj_chord_g050","nj_context_g050","nj_reg3_g050","nj_reg3_g100","nj_reg5_g050","nj_reg5_g100")
+        diag={k:np.zeros((4,len(LEVELS)-1),float) for k in diag_keys}
         for start in range(0,reps,batch_reps):
             b=min(batch_reps,reps-start)
             e=noise_batch(g,rng,kind,b)
@@ -34,8 +36,19 @@ def dose_case(g,meta,rng,reps,kinds,batch_reps=8):
             v=aggregate(costs,mask,axes=(0,3))
             for k,x in v.items():
                 samples[k].append(x)
-            del costs,v
             a,s=components(p)
+            # Classify local decreases according to whether the numerator
+            # itself decreases, or a changing denominator suppresses an
+            # unchanged/increasing numerator. All candidates here use A.
+            da=np.diff(a,axis=2)
+            at=1e-12*np.maximum(1.,np.max(np.where(mask,np.abs(a),0.),axis=2,keepdims=True))
+            for k in diag_keys:
+                x=costs[k]
+                xt=1e-12*np.maximum(1.,np.max(np.where(mask,np.abs(x),0.),axis=2,keepdims=True))
+                down=(np.diff(x,axis=2)<-xt)&mask
+                categories=(down,down&(da<-at),down&(da>at),down&(abs(da)<=at))
+                diag[k]+=np.stack([z.sum(axis=(0,1,3)) for z in categories])
+            del costs,v
             m=aggregate({"A":a,**s},mask,axes=(0,3))
             numerator.append(m["A"])
             for k in denominators:
@@ -47,6 +60,12 @@ def dose_case(g,meta,rng,reps,kinds,batch_reps=8):
             x=np.concatenate(samples[k],axis=0)
             s,c,a=response_summary(x,dict(**common,metric=k))
             rows.append(s);curves.extend(c);steps.extend(a)
+        for k,counts in diag.items():
+            for i,lev in enumerate(LEVELS[1:]):
+                total,nd,nu,nt=counts[:,i]/(reps*ncentres)
+                failure_rows.append(dict(**common,metric=k,from_sigma_px=LEVELS[i],to_sigma_px=lev,
+                    local_decrease_fraction=total,numerator_decrease_fraction=nd,
+                    numerator_increase_fraction=nu,numerator_tie_fraction=nt))
         a=np.concatenate(numerator,axis=0)
         for k,parts in denominators.items():
             x=np.concatenate(parts,axis=0)
@@ -56,7 +75,8 @@ def dose_case(g,meta,rng,reps,kinds,batch_reps=8):
                     movement_change=float((x[:,i]-x[:,0]).mean()),
                     acceleration_change=float((a[:,i]-a[:,0]).mean())))
     return dict(condition_summary=pd.DataFrame(rows),dose_curves=pd.DataFrame(curves),
-        adjacent_steps=pd.DataFrame(steps),denominator_response=pd.DataFrame(denom_rows))
+        adjacent_steps=pd.DataFrame(steps),denominator_response=pd.DataFrame(denom_rows),
+        local_failure_decomposition=pd.DataFrame(failure_rows))
 
 
 def _unit_rms(e,valid):
@@ -127,7 +147,7 @@ def direction_suite(g,meta,rng,reps=8):
         # More spike occurrences at fixed amplitude, disjoint supports.
         candidates=np.argwhere(mask)
         pick=candidates[rng.integers(len(candidates))]
-        eligible=candidates[(abs(candidates[:,0]-pick[0])>=7)|(candidates[:,1]!=pick[1])]
+        eligible=candidates[(abs(candidates[:,0]-pick[0])>=13)|(candidates[:,1]!=pick[1])]
         if len(eligible):
             second=eligible[rng.integers(len(eligible))]
             a=zero.copy();a[pick[0]+6,pick[1]]=rng.choice([-1.,1.],2)*2
@@ -137,6 +157,16 @@ def direction_suite(g,meta,rng,reps=8):
         # expected to have exactly equal roughness: diagnostic only.
         e2=_unit_rms(noise_batch(g,rng,"iid",1)[:,0],valid)
         record("equal_rms_new_realization","diagnostic",e,e2,rep)
+        # Construct an ambiguity: remove observed movement by replacing
+        # some of it with a stationary prediction. This may reduce NJ
+        # while increasing the error relative to the baseline. Do not
+        # treat attenuation as known removal of genuine prediction jitter.
+        if rep==0:
+            with np.errstate(invalid="ignore"):
+                count=valid.sum(axis=0)[:,None]
+                centre=np.divide(np.where(valid[...,None],g,0.).sum(axis=0),count,
+                    out=np.zeros((j,2)),where=count>0)
+            record("motion_attenuation","diagnostic",zero,.5*(centre[None]-g),rep)
     return pd.DataFrame(rows)
 
 
