@@ -71,19 +71,18 @@ def real_runs(batch,allow_pending,seed,window,reps,flow_kwargs,video_root=None,p
         for start in range(0,len(g)-window+1,window):
             stop=start+window
             raw=np.where(gv[start:stop,:,None],g[start:stop],np.nan)
-            if not window_valid(gv[start:stop],4).any():
-                continue
-            # Raw annotations only: polynomial fitting would move landmarks
-            # away from actual image features and favour a temporal model.
-            meta=dict(source="real_annotation",video=video,reference_kind="raw_annotation",
-                      snippet=f"{video}:{start}:annotation",start_frame=start)
-            groups.extend(noise_groups(raw,head,fps,rng,reps,meta,
-                kinds=("iid","ar1","one_landmark","shared_translation"),start=start))
-            # Image fidelity failure cases need complete four-point paths.
-            if gv[start:stop].all():
-                d,ref=distortion_group(raw,head,fps,meta)
-                d.start+=start
-                distortions.append((d,ref))
+            if window_valid(gv[start:stop],4).any():
+                # Raw annotations only: polynomial fitting would move landmarks
+                # away from actual image features and favour a temporal model.
+                meta=dict(source="real_annotation",video=video,reference_kind="raw_annotation",
+                          snippet=f"{video}:{start}:annotation",start_frame=start)
+                groups.extend(noise_groups(raw,head,fps,rng,reps,meta,
+                    kinds=("iid","ar1","one_landmark","shared_translation"),start=start))
+                # Image fidelity failure cases need complete four-point paths.
+                if gv[start:stop].all():
+                    d,ref=distortion_group(raw,head,fps,meta)
+                    d.start+=start
+                    distortions.append((d,ref))
             # Also inject noise into a fixed external reference architecture.
             # This tests discrimination without relying on reference points at all.
             key=("FD","hrnet-w32",video)
