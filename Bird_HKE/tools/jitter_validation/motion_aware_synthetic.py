@@ -119,7 +119,11 @@ def _noise(g,rng,kind):
     if kind=="alternating":
         return (-1.)**np.arange(n)[:,None,None]*rng.choice([-1.,1.],size=(1,4,2))
     if kind=="one_landmark":
-        e=np.zeros_like(g);j=int(rng.integers(4));e[:,j]=rng.standard_normal((n,2))
+        e=np.zeros_like(g)
+        candidates=np.flatnonzero(np.isfinite(g).all(axis=-1).any(axis=0))
+        if not len(candidates):
+            raise ValueError("No landmark available for corruption")
+        j=int(rng.choice(candidates));e[:,j]=rng.standard_normal((n,2))
         return e
     if kind=="shared_translation":
         return np.broadcast_to(rng.standard_normal((n,1,2)),g.shape)
@@ -161,7 +165,8 @@ def noise_groups(g,head,fps,rng,reps,meta,kinds=NOISE_KINDS,start=0,missing=None
                 if missing is not None:
                     p=np.where(missing[...,None],p,np.nan)
                 samples.append(p)
-                labels.append(dict(**meta,noise_kind=kind,rep=rep,sigma_px=sigma))
+                labels.append(dict(**meta,noise_kind=kind,rep=rep,sigma_px=sigma,
+                    injected_rmse_px=float(np.sqrt(mean(norm(p-g)**2)))))
         groups.append(TrialGroup(start,np.stack(samples,axis=1),labels,head,fps))
     return groups
 
