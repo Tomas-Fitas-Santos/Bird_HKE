@@ -193,10 +193,10 @@ def main():
         source_sha256={str(p.relative_to(ROOT)):hash_file(p) for p in
           [Path(__file__),Path(__file__).with_name("run_jitter_dose_response.py"),
            *sorted((Path(__file__).parent/"jitter_validation").glob("*.py"))]},
-        versions=dict(numpy=np.__version__,pandas=pd.__version__),
+        versions={k:__import__("importlib.metadata",fromlist=["version"]).version(k) for k in ("numpy","pandas","scipy","matplotlib")},
         started_utc=stamp,tables={},skipped_cases=[])
     schemas={}
-    compressed={"condition_summary","dose_curves","adjacent_steps","denominator_response","direction_trials","acquisition"}
+    compressed={"condition_summary","dose_curves","adjacent_steps","denominator_response","direction_trials","acquisition","local_failure_decomposition"}
     def record():
         manifest.write_text(json.dumps(meta,indent=2,allow_nan=False)+"\n")
     def append(records):
