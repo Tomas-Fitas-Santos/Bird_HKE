@@ -33,7 +33,8 @@ def main():
     if min(args.repetitions,args.snippet_repetitions,args.bootstraps)<1 or args.window<20:
         parser.error("Positive repetition counts and window >= 20 required")
     from tools.jitter_validation.core import EPSILONS
-    from tools.jitter_validation.synthetic import synthetic, discrimination, monotonicity, NOISE, SPEEDS, MOTIONS
+    from tools.jitter_validation.synthetic import (synthetic, discrimination, monotonicity,
+        cross_motion_discrimination, NOISE, SPEEDS, MOTIONS)
     from tools.jitter_validation.real import real_validation
     from tools.jitter_validation.report import plots, tables
     stamp=datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
@@ -72,6 +73,23 @@ def main():
         data["synthetic_discrimination"]=discrimination(data["synthetic_motion"])
         data["synthetic_monotonicity"]=monotonicity(data["synthetic_motion"],
             ["motion","speed_parameter","noise_kind","rep"])
+        data["cross_motion_discrimination"]=cross_motion_discrimination(data["synthetic_motion"])
+        # Human-readable condition summaries; raw rows remain available.
+        import pandas as pd
+        groups={
+            "synthetic_motion": ["motion","speed_parameter","noise_kind","sigma_px"],
+            "reference_noise": ["motion","speed_parameter","prediction_sigma_px","reference_sigma_px"],
+            "epsilon_synthetic": ["motion","speed_parameter","sigma_px","epsilon_px"],
+            "frequency": ["motion","cycles_per_frame","rms_per_axis_px"],
+            "synthetic_monotonicity": ["motion","speed_parameter","noise_kind","metric"],
+        }
+        for name,keys in groups.items():
+            numeric=[k for k in data[name].select_dtypes(include="number").columns
+                     if k not in keys and k!="rep"]
+            grouped=data[name].groupby(keys,dropna=False)
+            summary=grouped[numeric].agg(["mean","std","count"])
+            summary.columns=["_".join(c) for c in summary.columns]
+            data[name+"_summary"]=summary.reset_index()
         csv_dir=output/"csv"
         csv_dir.mkdir()
         def write_tables(records):
@@ -85,6 +103,19 @@ def main():
         if args.mode=="all":
             print("3/4: Raw video trajectories and real-derived perturbations",flush=True)
             real,cohort=real_validation(batch,args.allow_pending,args.seed,args.bootstraps,args.window,args.snippet_repetitions)
+            # Rank sensitivity using equal-video-weight means, separately for
+            # each scenario and validity scope. No pooling unequal scenarios.
+            from tools.jitter_validation.core import rho
+            e=real["real_epsilon"]
+            avg=e.groupby(["scenario","scope","model","epsilon_px"],as_index=False).nj.mean()
+            ranks=[]
+            for (scenario,scope),g in avg.groupby(["scenario","scope"]):
+                pivot=g.pivot(index="model",columns="epsilon_px",values="nj")
+                for eps in pivot.columns:
+                    ranks.append(dict(scenario=scenario,scope=scope,epsilon_px=eps,
+                        rank_rho_vs_epsilon_1=rho(pivot[eps],pivot[1.]),n_models=len(pivot)))
+            real["real_epsilon_equal_video_means"]=avg
+            real["real_epsilon_rank_sensitivity"]=pd.DataFrame(ranks)
             data.update(real)
             metadata["real_data"]=cohort
             write_tables(real)
