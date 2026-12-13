@@ -162,6 +162,7 @@ def main():
     import pandas as pd
     from tools.jitter_validation.partial_metrics import METRICS,describe,common_valid
     from tools.jitter_validation.partial_stats import dose_case,direction_suite,movement_tradeoff,direction_macro
+    from tools.jitter_validation.partial_context import context_suite,turn_noise_suite
     from tools.jitter_validation.dose_experiments import synthetic_cases,NOISE_KINDS,SYNTHETIC_KINDS
     from tools.jitter_validation.dose_stats import macro_summary,video_paired_differences
     from tools.jitter_validation.dose_metrics import LEVELS
@@ -259,7 +260,8 @@ def main():
         append({"synthetic_motion_summary":by_motion})
         trade=movement_tradeoff(args.seed,args.repetitions)
         direction=direction_macro(read("direction_trials"))
-        append({"movement_tradeoff":trade,"direction_summary":direction,"acquisition":acquisition()})
+        append({"movement_tradeoff":trade,"direction_summary":direction,"acquisition":acquisition(),
+                "acceleration_context":context_suite(),"turn_noise_response":turn_noise_suite()})
         figures(macro,trade,direction,read("dose_curves"),output/"figures")
         for (source,family),d in macro[macro.noise_kind.isin(["iid","ar1"])].groupby(["source","family"]):
             print(f"\n{source}/{family}: proportion of strictly increasing full sweeps")
