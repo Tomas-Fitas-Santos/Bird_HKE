@@ -68,25 +68,34 @@ def response_summary(values,meta):
         median_trial_slope_ratio=float(np.nanmedian(ratio)) if np.isfinite(ratio).any() else np.nan,
         fraction_positive_final_gain=float((x[:,-1]-x[:,0]>tol[:,0]).mean()))
     curves=[];adj=[]
-    # Show empirical spread, not a population confidence interval.
+    # Batch quantiles and Mann-Whitney ranks across dose columns.
+    # This is identical to the scalar rank-based AUC, including half ties.
+    n=len(x)
+    delta_all=x-x[:,:1]
+    lo_all,hi_all=np.quantile(x,[.025,.975],axis=0)
+    dlo_all,dhi_all=np.quantile(delta_all,[.025,.975],axis=0)
+    step_lo,step_hi=np.quantile(diff,[.025,.975],axis=0)
+    auc_zero=(rankdata(np.concatenate((np.broadcast_to(x[:,:1],x.shape),x),axis=0),axis=0)[n:].sum(axis=0)-n*(n+1)/2)/(n*n)
+    auc_step=(rankdata(np.concatenate((x[:,:-1],x[:,1:]),axis=0),axis=0)[n:].sum(axis=0)-n*(n+1)/2)/(n*n)
+    # Empirical spread, not a population confidence interval.
     for i,lev in enumerate(LEVELS):
-        delta=x[:,i]-x[:,0]
-        lo,hi=np.quantile(x[:,i],[.025,.975])
-        dlo,dhi=np.quantile(delta,[.025,.975])
+        delta=delta_all[:,i]
+        lo,hi=lo_all[i],hi_all[i]
+        dlo,dhi=dlo_all[i],dhi_all[i]
         curves.append(dict(**meta,sigma_px=lev,n=len(x),mean=mu[i],
             sd=float(x[:,i].std(ddof=1)) if len(x)>1 else np.nan,p025=lo,p975=hi,
             mean_change=float(delta.mean()),change_p025=dlo,change_p975=dhi,
             paired_increase_vs_zero=float((delta>tol[:,0]).mean()),
             paired_decrease_vs_zero=float((delta<-tol[:,0]).mean()),
-            auc_vs_zero=auc_clean_corrupt(x[:,0],x[:,i])))
+            auc_vs_zero=float(auc_zero[i])))
         if i:
             d=diff[:,i-1]
             adj.append(dict(**meta,from_sigma_px=LEVELS[i-1],to_sigma_px=lev,
                 expected_increase=bool(md[i-1]>mtol),mean_delta=float(d.mean()),
-                p025=float(np.quantile(d,.025)),p975=float(np.quantile(d,.975)),
+                p025=float(step_lo[i-1]),p975=float(step_hi[i-1]),
                 paired_increase=float(up[:,i-1].mean()),paired_decrease=float(down[:,i-1].mean()),
                 paired_tie=float((~up[:,i-1]&~down[:,i-1]).mean()),
-                auc=auc_clean_corrupt(x[:,i-1],x[:,i])))
+                auc=float(auc_step[i-1])))
     return summary,curves,adj
 
 
