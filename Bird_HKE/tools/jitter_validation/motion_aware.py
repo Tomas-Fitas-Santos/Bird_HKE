@@ -75,6 +75,7 @@ def _poly_window(p,radius,head):
         beta=np.linalg.solve(gram,rhs)
     estimate=beta[...,0,:]+offset[...,0,:]
     r=norm(centre-estimate)
+    r=np.where(r<1e-10*head,0.,r)
     # Adjacent outside displacements on each side; never cross the centre.
     d=norm(np.diff(y,axis=-2))
     outside=np.concatenate((d[...,:radius-1],d[...,radius:]),axis=-1)
@@ -136,7 +137,11 @@ def _loo_transform(src,dst,j,head,similarity=True):
     z=src[...,j,0]+1j*src[...,j,1]
     estimate=bc+k*(z-ac)
     target=dst[...,j,0]+1j*dst[...,j,1]
-    return np.where(good,np.abs(target-estimate),np.nan)
+    error=np.abs(target-estimate)
+    # Do not let floating-point cancellation manufacture a ranking between
+    # mathematically exact similarity transformations.
+    error=np.where(error<1e-10*head,0.,error)
+    return np.where(good,error,np.nan)
 
 
 def geometric_scores(p,head,alpha=ALPHA):
