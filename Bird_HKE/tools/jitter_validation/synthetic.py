@@ -58,19 +58,36 @@ def synthetic(reps,seed):
         for speed in ((0.,) if kind=="stationary" else SPEEDS):
             g = clean_motion(kind,speed)
             base = trajectory_metrics(g,g,30)
+            clean_point = point_metrics(g,30)
+            clean_second = g[2:]-2*g[1:-1]+g[:-2]
             for rep in range(reps):
                 for noise_kind in ("iid","ar1","alternating"):
                     e = unit_noise(rng,len(g),noise_kind)
                     for sigma in NOISE:
                         p = g+sigma*e
                         m = trajectory_metrics(p,g,30)
+                        a = point_metrics(p,30)
+                        error_second = sigma*(e[2:]-2*e[1:-1]+e[:-2])
+                        dot = np.sum(clean_second*error_second,axis=1)
+                        # Relative score can fall when the perturbation cancels
+                        # true acceleration, enlarges the chord, or both.
+                        numerator_change = a["second_difference"]-clean_point["second_difference"]
+                        chord_change = a["chord_px"]-clean_point["chord_px"]
+                        nj_change = a["nj"]-clean_point["nj"]
                         motion_rows.append(dict(motion=kind,speed_parameter=speed,rep=rep,
                             noise_kind=noise_kind,sigma_px=sigma,**m,
                             clean_nj=base["nj"],clean_raw_acceleration=base["raw_acceleration"],
                             delta_nj=m["nj"]-base["nj"],
-                            delta_raw_acceleration=m["raw_acceleration"]-base["raw_acceleration"]))
+                            delta_raw_acceleration=m["raw_acceleration"]-base["raw_acceleration"],
+                            mean_clean_chord_px=mean(clean_point["chord_px"]),
+                            mean_noisy_chord_px=mean(a["chord_px"]),
+                            triplet_nj_decrease_fraction=mean(nj_change < -1e-10),
+                            triplet_numerator_decrease_fraction=mean(numerator_change < -1e-10),
+                            triplet_chord_increase_fraction=mean(chord_change > 1e-10),
+                            triplet_noise_opposes_true_acceleration_fraction=mean(dot < -1e-10),
+                            triplet_nj_decrease_despite_numerator_increase_fraction=mean(
+                                (nj_change < -1e-10)&(numerator_change > 1e-10))))
                         if noise_kind=="iid":
-                            a = point_metrics(p,30)
                             for eps in EPSILONS:
                                 j = a["second_difference"]/(a["chord_px"]+eps)
                                 epsilon_rows.append(dict(motion=kind,speed_parameter=speed,rep=rep,
@@ -216,3 +233,27 @@ def monotonicity(frame, ids):
         result["fraction_increasing_steps"]=np.where(valid,np.mean(delta>1e-10,axis=1),np.nan)
         out.append(result)
     return pd.concat(out,ignore_index=True)
+
+
+def cross_motion_discrimination(frame):
+    """Compare clean motion of one condition to noisy motion of another.
+    
+    Each motion-speed condition contributes equal replicate counts.
+    This exposes confusions (e.g. clean rapid reversals vs stationary noise)
+    that a pooled AUROC can conceal.
+    """
+    out=[]
+    d=frame[frame.noise_kind=="iid"]
+    conditions=list(d.groupby(["motion","speed_parameter"]))
+    for (cm,cs),clean in conditions:
+        clean=clean[clean.sigma_px==0]
+        for (nm,ns),noisy in conditions:
+            for sigma in (0.25,1.,4.):
+                z=noisy[noisy.sigma_px==sigma]
+                for metric in ("nj","raw_acceleration","spectral_raw","acceleration_error"):
+                    out.append(dict(clean_motion=cm,clean_speed_parameter=cs,
+                        noisy_motion=nm,noisy_speed_parameter=ns,sigma_px=sigma,
+                        metric=metric,auc=auc_clean_corrupt(clean[metric],z[metric]),
+                        clean_mean=mean(clean[metric]),noisy_mean=mean(z[metric]),
+                        n_clean=len(clean),n_noisy=len(z)))
+    return pd.DataFrame(out)
