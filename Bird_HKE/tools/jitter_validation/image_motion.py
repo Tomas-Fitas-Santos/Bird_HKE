@@ -90,7 +90,8 @@ def transfer(source, target, flow, reverse, gray0, gray1, tex0, tex1, scale,
     exist, but their residual does not determine reliability. Thresholds
     are fixed before analysis, in resized image pixels/intensity units.
     """
-    s=source*scale
+    # cv2 resize maps pixel centres, not the upper-left pixel corners.
+    s=(source+.5)*scale-.5
     delta=bilinear(flow,s)
     endpoint=s+delta
     back=bilinear(reverse,endpoint)
@@ -100,7 +101,7 @@ def transfer(source, target, flow, reverse, gray0, gray1, tex0, tex1, scale,
     good=(np.isfinite(source).all(axis=-1)&np.isfinite(target).all(axis=-1)&
           (fb<=limit)&(photo<=photo_max)&(bilinear(tex0,s)>=min_texture)&
           (bilinear(tex1,endpoint)>=min_texture))
-    residual=norm(target-endpoint/scale)
+    residual=norm(target-((endpoint+.5)/scale-.5))
     return np.where(good,residual,np.nan).astype(np.float32)
 
 
