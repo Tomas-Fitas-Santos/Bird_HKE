@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from contextlib import ExitStack, contextmanager
 from math import prod
+import sys
 from unittest.mock import patch
 
 import torch
@@ -19,7 +20,7 @@ _reshape_alias _to_copy constant_pad_nd reflection_pad2d replication_pad2d
 upsample_nearest1d upsample_nearest2d upsample_nearest3d _upsample_nearest_exact2d
 zeros zeros_like ones ones_like full full_like fill_ zero_ repeat _local_scalar_dense
 arange scalar_tensor index_put_ gather masked_fill masked_fill_ where rand uniform_
-flatten reshape_as embedding pad is_same_size _assert_async record_stream set_ _efficientzerotensor'''.split())
+flatten reshape_as embedding pad unflatten roll channel_shuffle broadcast_to is_same_size _assert_async record_stream set_ _efficientzerotensor'''.split())
 POINTWISE = {
     **dict.fromkeys('add sub mul div rsub true_divide floor_divide remainder neg abs '
                     'square sqrt rsqrt reciprocal exp exp2 log log1p erf sin cos '
@@ -46,6 +47,18 @@ def scan_cost(batch, length, channels, states, *, skip, gate, bias, softplus):
     return macs, scalar
 
 
+def deformable_sampling_cost(output_elements, taps):
+    """Nominal DCNv4 sampling: bilinear sample (7 scalar ops), then weighted MAC.
+    
+    Matches the existing interpolation convention: excludes coordinate arithmetic,
+    padding/boundary optimizations and kernel scheduling. Projections are counted
+    separately by ATen dispatch. Modulation uses raw weights, not softmax.
+    """
+    if output_elements <= 0 or taps <= 0:
+        raise ValueError("Invalid deformable sampling geometry")
+    return output_elements * taps, 7 * output_elements * taps
+
+
 def tensor_list(tree):
     return [value for value in tree_leaves(tree) if isinstance(value, torch.Tensor)]
 
@@ -60,6 +73,7 @@ class OperationAudit(TorchDispatchMode):
         self.raw_comparable_flops = Counter()
         self.scans = []
         self.expected_scans = []
+        self.hrvmamba_kernels = []
 
     @property
     def module(self):
@@ -83,6 +97,53 @@ class OperationAudit(TorchDispatchMode):
                                c_shape=list(c.shape), macs=macs, scalar_flops=scalar, **flags))
         return original(u, delta, a, b, c, d, z, bias, softplus)
 
+    def oflex_scan(self, original, u, delta, a, b, c, d, bias, softplus, nrows, oflex):
+        batch, channels, length = u.shape
+        if a.is_complex() or a.shape[0] != channels or b.ndim != 4 or c.shape != b.shape:
+            raise RuntimeError("Unsupported OFlex state layout")
+        states = a.shape[1]
+        flags = dict(skip=d is not None, gate=False, bias=bias is not None, softplus=bool(softplus))
+        macs, scalar = scan_cost(batch, length, channels, states, **flags)
+        self.record("selective_scan_cuda_oflex.fwd", macs, scalar)
+        self.scans.append(dict(module=self.module, batch=batch, length=length,
+                               channels=channels, states=states, b_shape=list(b.shape),
+                               c_shape=list(c.shape), macs=macs, scalar_flops=scalar, **flags))
+        return original(u, delta, a, b, c, d, bias, softplus, nrows, oflex)
+
+    def dcnv4_forward(self, original, *args):
+        if len(args) != 18 or args[-1]:
+            raise RuntimeError("Unsupported DCNv4 extension signature or softmax modulation")
+        x, offsets = args[:2]
+        kh, kw, sh, sw, ph, pw, dh, dw, groups, group_channels = args[2:12]
+        remove_center = bool(args[14])
+        if x.ndim != 4 or x.shape[-1] != groups * group_channels:
+            raise RuntimeError("Unexpected DCNv4 input geometry")
+        out = original(*args)
+        if not isinstance(out, torch.Tensor) or out.ndim != 4 or out.shape[-1] != x.shape[-1]:
+            raise RuntimeError("Unexpected DCNv4 output geometry")
+        taps = kh * kw - int(remove_center)
+        macs, scalar = deformable_sampling_cost(out.numel(), taps)
+        self.record("DCNv4.ext.dcnv4_forward", macs, scalar)
+        self.hrvmamba_kernels.append(dict(module=self.module, kernel="dcnv4",
+            input_shape=list(x.shape), output_shape=list(out.shape), offsets_shape=list(offsets.shape),
+            taps=taps, groups=groups, group_channels=group_channels, macs=macs, scalar_flops=scalar))
+        return out
+
+    def cross_operation(self, original, merge, x, in_channel_first=True,
+                        out_channel_first=True, one_by_one=False, scans=0, force_torch=False):
+        if not x.is_cuda or force_torch or not in_channel_first or not out_channel_first or one_by_one or scans != 0:
+            raise RuntimeError("Unverified HRVMamba cross-scan configuration")
+        if (merge and (x.ndim != 5 or x.shape[1] != 4)) or (not merge and x.ndim != 4):
+            raise RuntimeError("Unexpected HRVMamba cross-scan geometry")
+        out = original(x, in_channel_first, out_channel_first, one_by_one, scans, force_torch)
+        scalar = 3 * out.numel() if merge else 0
+        name = "cross_merge" if merge else "cross_scan"
+        self.record("HRVMamba.triton." + name, 0, scalar,
+                    disposition="counted" if merge else "data movement or setup")
+        self.hrvmamba_kernels.append(dict(module=self.module, kernel=name,
+            input_shape=list(x.shape), output_shape=list(out.shape), macs=0, scalar_flops=scalar))
+        return out
+
     def observe_modules(self, model, stack):
         for path, module in model.named_modules():
             name = path or '<model>'
@@ -94,6 +155,12 @@ class OperationAudit(TorchDispatchMode):
                     batch, length, _ = inputs[0].shape
                     channels, states = layer.A_log.shape
                     self.expected_scans.append((name, batch, length, channels, states))
+                elif layer.__class__.__name__ == "SS2D" and hasattr(layer, "A_logs"):
+                    x = inputs[0]
+                    batch = x.shape[0]
+                    height, width = x.shape[-2:] if layer.channel_first else x.shape[1:3]
+                    channels, states = layer.A_logs.shape
+                    self.expected_scans.append((name, batch, height * width, channels, states))
 
             def leave(layer, inputs, output):
                 self.module_stack.pop()
@@ -111,7 +178,25 @@ class OperationAudit(TorchDispatchMode):
 
                 original = selective_scan_cuda.fwd
                 stack.enter_context(patch.object(
-                    selective_scan_cuda, 'fwd', lambda *args: self.selective_scan(original, *args)))
+                    selective_scan_cuda, 'fwd', lambda *args, _fn=original: self.selective_scan(_fn, *args)))
+            hr_layers = [layer for layer in model.modules()
+                         if layer.__class__.__name__ == "SS2D" and hasattr(layer, "A_logs")]
+            if hr_layers:
+                import selective_scan_cuda_oflex
+                from DCNv4 import ext
+                original = selective_scan_cuda_oflex.fwd
+                stack.enter_context(patch.object(selective_scan_cuda_oflex, "fwd",
+                    lambda *args, _fn=original: self.oflex_scan(_fn, *args)))
+                dcn_original = ext.dcnv4_forward
+                stack.enter_context(patch.object(ext, "dcnv4_forward",
+                    lambda *args: self.dcnv4_forward(dcn_original, *args)))
+                for module_name in {type(layer).__module__ for layer in hr_layers}:
+                    module = sys.modules[module_name]
+                    for name, merge in (("cross_scan_fn", False), ("cross_merge_fn", True)):
+                        fn = getattr(module, name)
+                        def wrapped(*args, _fn=fn, _merge=merge, **kwargs):
+                            return self.cross_operation(_fn, _merge, *args, **kwargs)
+                        stack.enter_context(patch.object(module, name, wrapped))
             yield
 
     def __torch_dispatch__(self, func, types, args=(), kwargs=None):
