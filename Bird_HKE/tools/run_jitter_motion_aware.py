@@ -87,6 +87,7 @@ def main():
     parser.add_argument("--output-dir",type=Path)
     parser.add_argument("--mode",choices=("all","synthetic","real"),default="all")
     parser.add_argument("--allow-pending",action="store_true")
+    parser.add_argument("--check-only",action="store_true",help="Verify all required files, hashes, detector scales and video decoding before running experiments")
     parser.add_argument("--seed",type=int,default=2028)
     parser.add_argument("--repetitions",type=int,default=30)
     parser.add_argument("--image-repetitions",type=int,default=12)
@@ -107,6 +108,32 @@ def main():
     from tools.jitter_validation.motion_aware_real import real_runs,real_correlations,video_auc_differences,file_hash
     from tools.jitter_validation.motion_aware_stats import aggregate_pairs,monotonic_pairs,cross_conditions
     cv2.setNumThreads(args.opencv_threads)
+    if args.check_only:
+        from tools.jitter_validation.candidate_real import load_batch
+        from tools.jitter_validation.real import read_json
+        from tools.jitter_validation.motion_aware_real import locate_video
+        from tools.jitter_validation.image_motion import video_frames
+        from tools.jitter_validation.motion_aware_synthetic import pose_motion
+        from tools.jitter_validation.motion_aware import coordinate_scores
+        g,_=pose_motion("compound",1.)
+        coordinate_scores(g,30.,100.)
+        cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+        if args.mode in ("all","real"):
+            batch=args.batch.resolve()
+            refs,pred,cohort,scales,missing,provenance=load_batch(batch,args.allow_pending)
+            for entry in read_json(batch/"video_manifest.json"):
+                name=Path(entry["alias"]).stem
+                path,digest=locate_video(entry,args.video_root)
+                iterator=video_frames(path,refs[name][2])
+                try:
+                    first=next(iterator)
+                finally:
+                    iterator.close()
+                print(f"PASS {name}: {len(refs[name][0])} frames, {refs[name][2]:g} FPS, "
+                      f"{first.shape[1]}x{first.shape[0]}, detector scale {scales[name][0]:.2f}px, SHA-256 verified")
+            print(f"PASS {len(pred)} raw prediction runs; pending: {missing}")
+        print("PREFLIGHT COMPLETE: no outputs written.")
+        return 0
     stamp=datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
     output=(args.output_dir or ROOT/"Bird_HKE/videos_experiments/jitter_motion_aware"/stamp).resolve()
     batch=args.batch.resolve()
