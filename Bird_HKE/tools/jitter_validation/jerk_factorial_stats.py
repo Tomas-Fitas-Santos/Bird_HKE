@@ -233,3 +233,48 @@ def direction_macro(d):
     real=a[a.source!="synthetic"].groupby(keys+["video","model"],dropna=False,as_index=False)[cols].mean()
     real=real.groupby(keys+["video"],as_index=False)[cols].mean().groupby(keys,as_index=False)[cols].mean()
     return pd.concat([syn,real],ignore_index=True)
+
+
+def factorial_contrasts(s,seed,bootstraps=2000):
+    """Matched numerator differences at each identical denominator/exponent.
+
+    Primary units are synthetic motion conditions and real source videos.
+    Noise realizations are identical across candidates inside a condition;
+    no confidence intervals treating all frames or snippets as independent.
+    """
+    from .jerk_factorial_metrics import name,REGRESSIONS,GAMMAS
+    measures=["paired_strictly_increasing","adjacent_increase",
+              "mean_downward_variation","expected_nondecreasing"]
+    keys=["source","family","video","model","noise_kind","case_id"]
+    groups=["source","family","noise_kind"]
+    rng=np.random.default_rng(seed+300)
+    rows=[]
+    for reg in REGRESSIONS:
+        for gamma in GAMMAS:
+            for n1,n0 in (("jerk","acc"),("mix","acc"),("mix","jerk")):
+                k1,k0=name(n1,reg,gamma),name(n0,reg,gamma)
+                a=s[s.metric==k1][keys+measures]
+                b=s[s.metric==k0][keys+measures].rename(columns={k:k+"_base" for k in measures})
+                d=a.merge(b,on=keys,validate="one_to_one")
+                if len(d)!=len(a) or len(d)!=len(b):
+                    raise ValueError(f"Unmatched numerator conditions: {k1}, {k0}")
+                for k in measures:
+                    d[k]=d[k].astype(float)-d[k+"_base"].astype(float)
+                syn=d[d.source=="synthetic"]
+                real=d[d.source!="synthetic"]
+                by_model=real.groupby(groups+["video","model"],dropna=False,as_index=False)[measures].mean()
+                by_video=by_model.groupby(groups+["video"],as_index=False)[measures].mean()
+                for subset,unit in ((syn,"motion_condition"),(by_video,"source_video")):
+                    for key,z in subset.groupby(groups):
+                        for measure in measures:
+                            x=z[measure].dropna().to_numpy(float)
+                            lo=hi=np.nan
+                            if unit=="source_video" and len(x)>1:
+                                lo,hi=np.quantile(rng.choice(x,size=(bootstraps,len(x)),replace=True).mean(axis=1),[.025,.975])
+                            rows.append(dict(zip(groups,key),regression=reg,gamma=gamma,
+                                numerator=n1,baseline_numerator=n0,metric=k1,baseline_metric=k0,
+                                measure=measure,mean_difference=float(x.mean()) if len(x) else np.nan,
+                                fraction_positive=float((x>1e-12).mean()) if len(x) else np.nan,
+                                fraction_negative=float((x<-1e-12).mean()) if len(x) else np.nan,
+                                unit=unit,n_units=len(x),ci_low=lo,ci_high=hi))
+    return pd.DataFrame(rows)
