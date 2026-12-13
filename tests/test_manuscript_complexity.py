@@ -13,7 +13,7 @@ except ModuleNotFoundError:
 
 if torch is not None:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'Bird_HKE/tools'))
-    from manuscript_complexity_ops import OperationAudit, scan_cost
+    from manuscript_complexity_ops import OperationAudit, scan_cost, deformable_sampling_cost
 
 
 @unittest.skipIf(torch is None, 'PyTorch is required')
@@ -65,6 +65,35 @@ class ManuscriptComplexityTests(unittest.TestCase):
         # 30 skip MACs, 30 bias operations, 90 softplus operations, 180 gate operations.
         self.assertEqual(scan_cost(**shape, skip=True, gate=True, bias=True, softplus=True),
                          (270, 780))
+
+    def test_dcnv4_nominal_sampling(self):
+        # Four bilinear taps per sample, plus modulation and accumulation.
+        self.assertEqual(deformable_sampling_cost(24, 9), (216, 1512))
+        self.assertEqual(deformable_sampling_cost(24, 8), (192, 1344))
+        with self.assertRaises(ValueError):
+            deformable_sampling_cost(24, 0)
+        audit = OperationAudit()
+        x = torch.zeros(1, 2, 3, 4)
+        offsets = torch.zeros(1, 2, 3, 32)
+        args = (x, offsets, 3, 3, 1, 1, 1, 1, 1, 1,
+                2, 2, 1.0, 1, False, 8, 32, False)
+        result = audit.dcnv4_forward(lambda *a: x, *args)
+        self.assertIs(result, x)
+        self.assertEqual(audit.hrvmamba_kernels[0]["taps"], 9)
+        self.assertEqual(sum(r["macs"] for r in audit.rows.values()), 216)
+        self.assertEqual(sum(r["scalar_flops"] for r in audit.rows.values()), 1512)
+
+    def test_oflex_same_recurrence_convention(self):
+        audit = OperationAudit()
+        u = torch.ones(2, 3, 5)
+        a = torch.ones(3, 4)
+        b = torch.ones(2, 1, 4, 5)
+        d = torch.ones(3)
+        output = audit.oflex_scan(lambda *args: u, u, u, a, b, b, d, d, True, 1, True)
+        self.assertIs(output, u)
+        self.assertEqual(audit.scans[0]["macs"], 270)
+        self.assertEqual(audit.scans[0]["scalar_flops"], 600)
+        self.assertEqual(audit.scans[0]["gate"], False)
 
     def test_mamba_cuda_scan_observation(self):
         if not torch.cuda.is_available():
