@@ -53,6 +53,14 @@ def context_suite():
             record("fixed_spike_different_speed",speed,0.,p,amp)
         if speed==0:
             continue
+        # Equal noise-to-motion ratio. Unlike the fixed absolute spike,
+        # here the injected amplitude grows proportionally to velocity.
+        # Full normalization approaches invariance above epsilon; partial
+        # normalization intentionally retains some absolute sensitivity.
+        for ratio in (.05,.25,1.):
+            p=turn_path(speed,0.)
+            p[len(p)//2,1]+=ratio*speed
+            record(f"fixed_relative_spike_{ratio:g}",speed,0.,p,ratio*speed)
         # Same turning angle at different speeds: A = 2 v sin(theta/2).
         for angle in ANGLES:
             record("fixed_turn_angle_different_speed",speed,angle,turn_path(speed,angle))
