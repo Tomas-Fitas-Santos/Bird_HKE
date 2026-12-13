@@ -12,6 +12,7 @@ from tools.jitter_validation.partial_stats import (
     dose_case,direction_suite,direction_macro,movement_tradeoff)
 from tools.jitter_validation.dose_metrics import LEVELS
 from tools.jitter_validation.core import point_metrics
+from tools.jitter_validation.partial_context import turn_path,context_suite,turn_noise_suite
 
 
 class PartialNormalizationTests(unittest.TestCase):
@@ -97,6 +98,25 @@ class PartialNormalizationTests(unittest.TestCase):
         self.assertAlmostEqual(vals["nj"],1/17)
         self.assertAlmostEqual(vals["nj_reg3_g050"],1/np.sqrt(17))
         self.assertAlmostEqual(vals["nj_reg5_g100"],1/17)
+
+    def test_velocity_context_controls(self):
+        for speed in (1.,4.,16.):
+            p=turn_path(speed,180.)
+            A,S=components(p)
+            i=len(p)//2-6
+            self.assertAlmostEqual(A[i],2*speed)
+            self.assertAlmostEqual(S["chord"][i],0.)
+            self.assertAlmostEqual(S["reg3"][i],speed)
+            self.assertAlmostEqual(S["reg5"][i],speed)
+        d=context_suite()
+        q=d[(d.test=="fixed_spike_different_speed")&
+            (d.spike_amplitude_px==1.)&(d.metric=="nj_reg3_g050")]
+        np.testing.assert_allclose(q.central_score,2/np.sqrt(1+q.speed_px_frame))
+        q=d[(d.test=="fixed_clean_acceleration_2")&(d.metric=="nj_reg5_g100")]
+        np.testing.assert_allclose(q.central_acceleration_px,2.)
+        np.testing.assert_allclose(q.central_score,2/(1+q.speed_px_frame))
+        d=turn_noise_suite(directions=4)
+        np.testing.assert_allclose(d.fraction_increase+d.fraction_decrease+d.fraction_same,1.)
 
 
 if __name__=="__main__":
