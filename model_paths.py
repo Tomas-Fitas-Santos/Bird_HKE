@@ -27,7 +27,24 @@ STRUCTURED_MODEL_FOLDERS = {
     "hr-mambavit-structured": "HR-MambaViT-Structured",
     "hr-mambavision-structured": "HR-MambaVision-Structured",
 }
-ALL_MODEL_FOLDERS = {**MODEL_FOLDERS, **STRUCTURED_MODEL_FOLDERS}
+# Historical output paths must remain stable for the existing video batches.
+EVALUATION_MODEL_FOLDERS = {**MODEL_FOLDERS, **STRUCTURED_MODEL_FOLDERS}
+ADDITIONAL_FD_MODEL_FOLDERS = {
+    "rtmpose-l": "External_Baselines/RTMPose-L",
+    "hrformer-b": "External_Baselines/HRFormer-B",
+    "hrvmamba-base": "External_Baselines/HRVMamba-Base",
+}
+EVALUATION_MODEL_FOLDERS.update(ADDITIONAL_FD_MODEL_FOLDERS)
+ALL_MODEL_FOLDERS = {
+    **EVALUATION_MODEL_FOLDERS,
+    "hrnet-w32": "External_Baselines/HRNet-W32",
+}
+FINAL_EXTERNAL_MODELS = (
+    "hrnet-w32", "vhr-birdpose", "vitpose-b", "posebh-b", "rtmpose-m",
+    *ADDITIONAL_FD_MODEL_FOLDERS,
+)
+FINAL_INTERNAL_MODELS = tuple(STRUCTURED_MODEL_FOLDERS)
+FINAL_MODEL_IDS = FINAL_EXTERNAL_MODELS + FINAL_INTERNAL_MODELS
 STRUCTURED_CONFIG_STEMS = {
     f"{variant}_{scenario}": model
     for scenario in SCENARIOS
@@ -55,6 +72,7 @@ def trained_models_root(repo_root: Path = REPO_ROOT) -> Path:
 
 
 def model_relative(model: str) -> Path:
+    """Canonical trained-model directory, independent of historical video outputs."""
     try:
         return Path(ALL_MODEL_FOLDERS[model.lower()])
     except KeyError:
@@ -62,32 +80,46 @@ def model_relative(model: str) -> Path:
 
 
 def run_relative(model: str, scenario: str, seed: int = 2026) -> Path:
+    """Historical run layout, retained for video outputs and archived YAML audits."""
     if scenario not in SCENARIOS:
         raise ValueError(f"Unknown scenario: {scenario!r}")
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError(f"Invalid seed: {seed!r}")
-    return model_relative(model) / scenario / f"seed_{seed}"
+    model_relative(model)  # Validate the identifier before looking up its historical path.
+    return Path(EVALUATION_MODEL_FOLDERS[model.lower()]) / scenario / f"seed_{seed}"
 
 
 def run_directory(model: str, scenario: str, seed: int = 2026,
                   repo_root: Path = REPO_ROOT) -> Path:
     root = trained_models_root(repo_root)
-    path = (root / run_relative(model, scenario, seed)).resolve()
+    relative = run_relative(model, scenario, seed)  # Validate scenario and seed.
+    path = (model_root(model, repo_root) / relative.parts[-2] / relative.parts[-1]).resolve()
     if not path.is_relative_to(root):
         raise ValueError(f"Run path escapes trained-model root: {path}")
     return path
 
 
 def model_root(model: str, repo_root: Path = REPO_ROOT) -> Path:
-    return trained_models_root(repo_root) / model_relative(model)
+    root = trained_models_root(repo_root)
+    canonical = root / model_relative(model)
+    # Older training machines still have the original HRNet directory. Prefer
+    # canonical storage, but retain compatibility until those machines migrate.
+    legacy = root / EVALUATION_MODEL_FOLDERS[model.lower()]
+    if canonical != legacy and not canonical.exists() and legacy.is_dir():
+        canonical = legacy
+    resolved = canonical.resolve()
+    if not resolved.is_relative_to(root):
+        raise ValueError(f"Model path escapes trained-model root: {resolved}")
+    return resolved
 
 
 def resolve_config_path(value: str, seed: int = 2026,
                         repo_root: Path = REPO_ROOT) -> str:
     """Resolve canonical relative YAML paths using the configured root and seed.
 
-    Explicit absolute and legacy paths remain explicit. Video outputs use
-    the same hierarchy in their own repository-local root.
+    Explicit absolute and older noncanonical paths remain explicit. Both HRNet
+    directory spellings resolve to the selected checkpoint storage location;
+    historical video output paths remain unchanged.
     """
     if not value:
         return value
@@ -103,23 +135,25 @@ def resolve_config_path(value: str, seed: int = 2026,
     if parts[1] == "trained_models" and suffix == Path("YOLOv8Bird.pt"):
         return str(trained_models_root(repo_root) / suffix)
     for model in ALL_MODEL_FOLDERS:
-        folder = model_relative(model).parts
-        tail = suffix.parts[len(folder):]
-        if suffix.parts[:len(folder)] != folder or len(tail) < 2:
-            continue
-        if tail[0] not in SCENARIOS or not tail[1].startswith("seed_"):
-            continue
-        if not tail[1][5:].isdigit() or ".." in tail:
-            raise ValueError(f"Invalid canonical artifact path: {value}")
-        relative = run_relative(model, tail[0], seed).joinpath(*tail[2:])
-        if parts[1] == "trained_models":
-            root = trained_models_root(repo_root)
-        else:
-            root = (Path(repo_root) / "Bird_HKE/videos_experiments").resolve()
-        target = (root / relative).resolve()
-        if not target.is_relative_to(root):
-            raise ValueError(f"Artifact path escapes root: {value}")
-        return str(target)
+        aliases = dict.fromkeys((model_relative(model), Path(EVALUATION_MODEL_FOLDERS[model])))
+        for alias in aliases:
+            folder = alias.parts
+            tail = suffix.parts[len(folder):]
+            if suffix.parts[:len(folder)] != folder or len(tail) < 2:
+                continue
+            if tail[0] not in SCENARIOS or not tail[1].startswith("seed_"):
+                continue
+            if not tail[1][5:].isdigit() or ".." in tail:
+                raise ValueError(f"Invalid canonical artifact path: {value}")
+            if parts[1] == "trained_models":
+                root = trained_models_root(repo_root)
+                target = run_directory(model, tail[0], seed, repo_root).joinpath(*tail[2:]).resolve()
+            else:
+                root = (Path(repo_root) / "Bird_HKE/videos_experiments").resolve()
+                target = (root / run_relative(model, tail[0], seed)).joinpath(*tail[2:]).resolve()
+            if not target.is_relative_to(root):
+                raise ValueError(f"Artifact path escapes root: {value}")
+            return str(target)
     return str(path)
 
 
