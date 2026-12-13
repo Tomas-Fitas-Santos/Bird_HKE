@@ -5,12 +5,26 @@ import pandas as pd
 from .core import norm
 from .dose_metrics import LEVELS
 from .dose_stats import response_summary
-from .dose_experiments import noise_batch
+from .dose_experiments import noise_batch as _noise_batch
 from .jerk_factorial_metrics import METRICS,FACTORIAL,common_valid,local_costs,aggregate,factor_components
 
 DOSES=np.asarray(LEVELS,float)
 FREQUENCIES=(.025,.05,.1,.2,.3,.4,.5)
 SPEEDS=(0.,.25,1.,4.,16.,32.)
+
+
+def noise_batch(g,rng,kind,reps):
+    # A spike intended to affect the numerator must be on eligible
+    # 15-frame support, not merely somewhere in a seven-frame window.
+    if kind!="impulse":
+        return _noise_batch(g,rng,kind,reps)
+    candidates=np.argwhere(common_valid(np.isfinite(g).all(axis=-1)))
+    if not len(candidates):
+        raise ValueError("No valid spike centre")
+    pick=candidates[rng.integers(len(candidates),size=reps)]
+    x=np.zeros((len(g),reps,g.shape[1],2))
+    x[pick[:,0]+7,np.arange(reps),pick[:,1],:]=rng.choice([-1.,1.],size=(reps,2))
+    return x
 
 
 def dose_case(g,meta,rng,reps,kinds,batch_reps=8):
