@@ -15,7 +15,7 @@ from tools.jitter_validation.core import (
     auc_clean_corrupt,
 )
 from tools.jitter_validation.synthetic import clean_motion, synthetic, discrimination, monotonicity
-from tools.jitter_validation.real import load_reference, regime, file_rows, sha
+from tools.jitter_validation.real import load_reference, regime, file_rows, sha, real_validation
 from tools.jitter_validation.report import plots, tables
 
 
@@ -103,6 +103,42 @@ class JitterValidationTests(unittest.TestCase):
             s=ref[2:]-ref[:-2]
             expected=np.linalg.norm(d,axis=2)/(np.linalg.norm(s,axis=2)/2+1.)
             np.testing.assert_allclose(point_metrics(ref,30)["nj"],expected)
+
+    def test_miniature_real_pipeline(self):
+        from unittest.mock import patch
+        from model_paths import run_relative
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            (root/"ground_truth").mkdir()
+            manifest=[]; dashboard=[]
+            for video in ("a","b"):
+                g=np.repeat(clean_motion("pause_burst",4)[:64,None,:],4,axis=1)
+                path=root/"ground_truth"/f"{video}.json"
+                path.write_text(json.dumps([dict(joints=x.tolist(),joints_vis=[1]*4) for x in g]))
+                manifest.append(dict(alias=f"{video}.mp4",ground_truth_snapshot=str(path),
+                    ground_truth_sha256=sha(path),frames=len(g),fps=30))
+                for scenario in ("FD","OS","CS"):
+                    model="hrnet-w32"
+                    relative=run_relative(model,scenario)
+                    folder=root/"results"/relative/video
+                    folder.mkdir(parents=True)
+                    p=g+np.random.default_rng(2026).normal(0,.5,g.shape)
+                    np.savez(folder/"pose_coordinates.npz",initial=p,final=g,fps=30)
+                    dashboard.append(dict(model="/".join(relative.parts[:-2]),scenario=scenario,
+                        seed="seed_2026",video=video,phase="initial",status="completed",
+                        normalized_jitter=float(point_metrics(p,30)["nj"].mean())))
+            (root/"video_manifest.json").write_text(json.dumps(manifest))
+            pd.DataFrame(dashboard).to_csv(root/"comparison_metrics.csv",index=False)
+            with patch("tools.jitter_validation.real.FINAL_MODEL_IDS",("hrnet-w32",)):
+                data,meta=real_validation(root,False,2026,bootstraps=10,window=32,snippet_reps=2)
+            self.assertEqual(meta["video_count"],2)
+            self.assertEqual(len(data["input_provenance"]),8)
+            self.assertEqual(len(data["real_triplets"]),3*2*62*4)
+            self.assertTrue(data["real_triplets"].common_reference.all())
+            self.assertTrue(len(data["real_perturbations"])>0)
+            self.assertTrue(len(data["real_correlations"])>0)
+            self.assertEqual(set(data["real_perturbations"].reference_kind),
+                             {"raw_annotation","cubic_proxy"})
 
     def test_miniature_pipeline(self):
         data=synthetic(2,2026)
