@@ -24,8 +24,6 @@ import yaml
 from manuscript_complexity_ops import OperationAudit, PROFILER_DOT_OPS, tensor_list
 from manuscript_complexity_outputs import write_outputs
 from model_paths import ROOT_ENV, SCENARIOS, run_directory, run_relative, trained_models_root
-from profile_model_complexity import _load_config, _select_device
-from models import get_pose_net
 from tools.external_video_inference import EXTERNAL_VIDEO_MODELS, build_external_model
 from tools.prepare_video_evaluation import ConfigLoader, sha256
 
@@ -120,6 +118,8 @@ def evidence(batch, model_id, scenario, metadata):
 
 
 def build(model_id, path, checkpoint, digest, allow_missing, metadata):
+    from profile_model_complexity import _load_config
+    from models import get_pose_net
     cfg = _load_config(path, [])
     structured = bool(cfg.MODEL.STRUCTURED.ENABLED)
     external = model_id in EXTERNAL_VIDEO_MODELS
@@ -379,6 +379,7 @@ def environment(device, args):
 
 
 def main():
+    from profile_model_complexity import _select_device
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--batch', type=Path, default=DEFAULT_BATCH,
                         help='Final quantitative evaluation directory containing configs and manifests')
