@@ -24,43 +24,46 @@ def evaluate_group(group):
 
 
 def pair_group(group):
-    """One row per perturbation, candidate, scope, with paired common mask.
+    """Vectorized paired comparisons with common temporal support.
 
     Clean/noisy pairs can have different flow reliability. Intersect their
     masks before computing both scores, and report how much support was lost.
-    This is essential: the metric must not benefit from dropping hard errors.
     """
     vals,valid,selected=evaluate_group(group)
     clean={x["rep"]:i for i,x in enumerate(group.labels) if x["sigma_px"]==0}
+    noisy=[i for i,x in enumerate(group.labels) if x["sigma_px"]!=0]
+    baseline=[clean[group.labels[i]["rep"]] for i in noisy]
+    labels=pd.DataFrame([group.labels[i] for i in noisy])
+    eligible=valid[:,noisy]&valid[:,baseline]
+    axes=(0,2)
+    ne=eligible.sum(axis=axes)
     out=[]; support=[]
-    for i,meta in enumerate(group.labels):
-        if meta["sigma_px"]==0:
+    def avg(a,mask):
+        count=mask.sum(axis=axes)
+        total=np.where(mask,a,0.).sum(axis=axes)
+        return np.divide(total,count,out=np.full(len(noisy),np.nan),where=count>0)
+    pairs={k:(x[:,baseline],x[:,noisy]) for k,x in vals.items()}
+    for k,(a,b) in pairs.items():
+        ca=eligible&np.isfinite(a); cb=eligible&np.isfinite(b)
+        support.append(labels.assign(metric=k,n_eligible=ne,
+            clean_n=ca.sum(axis=axes),noisy_n=cb.sum(axis=axes),
+            clean_native=avg(a,ca),noisy_native=avg(b,cb)))
+    for scope,metrics in SCOPES.items():
+        if any(k not in vals for k in metrics):
             continue
-        j=clean[meta["rep"]]
-        eligible=valid[:,i]&valid[:,j]
-        # Native means and coverage (not the primary cross-metric comparison).
-        for k,x in vals.items():
-            a=x[:,j];b=x[:,i]
-            ca=eligible&np.isfinite(a); cb=eligible&np.isfinite(b)
-            support.append(dict(**meta,metric=k,n_eligible=int(eligible.sum()),
-                clean_n=int(ca.sum()),noisy_n=int(cb.sum()),
-                clean_native=mean(a[ca]),noisy_native=mean(b[cb])))
-        for scope,metrics in SCOPES.items():
-            if any(k not in vals for k in metrics):
-                continue
-            mask=eligible.copy()
-            for k in metrics:
-                mask &= np.isfinite(vals[k][:,i])&np.isfinite(vals[k][:,j])
-            n=int(mask.sum());ne=int(eligible.sum())
-            for k in metrics:
-                a=vals[k][:,j][mask];b=vals[k][:,i][mask]
-                out.append(dict(**meta,scope=scope,metric=k,
-                    n_centres=n,n_eligible=ne,n_possible=(len(group.poses)-8)*4,
-                    coverage=n/ne if ne else np.nan,
-                    clean_score=mean(a),noisy_score=mean(b),
-                    local_decrease=mean(b<a-1e-10),
-                    local_increase=mean(b>a+1e-10)))
-    return pd.DataFrame(out),pd.DataFrame(support)
+        mask=eligible.copy()
+        for k in metrics:
+            a,b=pairs[k]
+            mask &= np.isfinite(a)&np.isfinite(b)
+        n=mask.sum(axis=axes)
+        coverage=np.divide(n,ne,out=np.full(len(noisy),np.nan),where=ne>0)
+        for k in metrics:
+            a,b=pairs[k]
+            out.append(labels.assign(scope=scope,metric=k,n_centres=n,
+                n_eligible=ne,n_possible=(len(group.poses)-8)*4,
+                coverage=coverage,clean_score=avg(a,mask),noisy_score=avg(b,mask),
+                local_decrease=avg(b<a-1e-10,mask),local_increase=avg(b>a+1e-10,mask)))
+    return pd.concat(out,ignore_index=True),pd.concat(support,ignore_index=True)
 
 
 def aggregate_pairs(frame,groupings):
@@ -83,28 +86,23 @@ def aggregate_pairs(frame,groupings):
 
 
 def monotonic_pairs(frame,ids):
-    """Compare successive noise levels only when their centre support counts
-    equal the full eligible counts. Otherwise report monotonicity separately
-    as conditional on varying coverage, not as strict same-centre evidence.
-    """
-    rows=[]
-    for key,d in frame.groupby(list(ids)+["scope","metric"],dropna=False):
-        d=d.sort_values("sigma_px")
-        x=d.noisy_score.to_numpy()
-        if len(x)==0:
-            continue
-        # A true clean-to-noisy monotonicity comparison also includes the
-        # clean score. Pair-specific clean means can differ when gating.
-        valid=np.isfinite(x).all() and np.isfinite(d.clean_score).all()
-        full=bool((d.n_centres==d.n_eligible).all() and d.n_eligible.nunique()==1
-                  and d.n_eligible.iloc[0]>0)
-        dif=np.diff(np.r_[d.clean_score.iloc[0],x]) if valid else np.array([np.nan])
-        rows.append(dict(zip(list(ids)+["scope","metric"],key),
-            all_levels_defined=valid,full_common_support=full,
-            nondecreasing=bool((dif>=-1e-10).all()) if valid and full else np.nan,
-            strictly_increasing=bool((dif>1e-10).all()) if valid and full else np.nan,
-            conditional_nondecreasing=bool((dif>=-1e-10).all()) if valid else np.nan))
-    return pd.DataFrame(rows)
+    """Strict monotonicity only if every level uses the full eligible support."""
+    keys=list(ids)+["scope","metric"]
+    z=frame.pivot(index=keys,columns="sigma_px",
+                  values=["noisy_score","clean_score","n_centres","n_eligible"])
+    x=z["noisy_score"].to_numpy()
+    a=z["clean_score"].to_numpy()
+    n=z["n_centres"].to_numpy();ne=z["n_eligible"].to_numpy()
+    valid=np.isfinite(x).all(axis=1)&np.isfinite(a).all(axis=1)
+    full=(n==ne).all(axis=1)&(ne==ne[:,:1]).all(axis=1)&(ne[:,0]>0)
+    dif=np.diff(np.column_stack((a[:,0],x)),axis=1)
+    out=z.index.to_frame(index=False)
+    out["all_levels_defined"]=valid
+    out["full_common_support"]=full
+    out["nondecreasing"]=np.where(valid&full,(dif>=-1e-10).all(axis=1),np.nan)
+    out["strictly_increasing"]=np.where(valid&full,(dif>1e-10).all(axis=1),np.nan)
+    out["conditional_nondecreasing"]=np.where(valid,(dif>=-1e-10).all(axis=1),np.nan)
+    return out
 
 
 def cross_conditions(frame,condition_cols,levels=(.25,1.,4.)):
