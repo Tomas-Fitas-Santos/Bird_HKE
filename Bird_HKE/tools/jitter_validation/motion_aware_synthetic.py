@@ -140,6 +140,8 @@ def _noise(g,rng,kind):
 
 
 def corrupt(g,e,kind,sigma):
+    if sigma==0:
+        return g.copy()
     if kind in ("shared_rotation","shared_scale"):
         c=g.mean(axis=1,keepdims=True)
         q=g-c
@@ -272,3 +274,27 @@ def synthetic_runs(reps,image_reps,seed,flow_kwargs,progress=print):
                    synthetic_flow_diagnostics=pd.DataFrame(diag),
                    flow_provenance=pd.DataFrame([dict(**meta,**flow)]))
     yield dict(acquisition=acquisition_cases())
+    # Explicit acquisition sensitivity of image-assisted candidates.
+    # Same continuous trajectory, rendering, and 5 Hz perturbation.
+    image_acq=[]
+    for kind in ("compound","yaw"):
+        for fps in (15,30,60):
+            g,corners=pose_motion(kind,1.,fps,planar=True)
+            t=np.arange(len(g))/fps
+            error=np.column_stack((np.sin(2*np.pi*5*t),np.cos(2*np.pi*5*t)))[:,None,:]
+            for scale in (.5,1.,2.):
+                progress(f"Image acquisition: {kind}, {fps} fps, {scale}x")
+                # Pixel-centre mapping matches cv2 resizing convention.
+                p=np.stack([((g+amp*error)+.5)*scale-.5 for amp in (0.,1.)],axis=1)
+                group=TrialGroup(0,p,[dict(amp=0.),dict(amp=1.)],HEAD*scale,fps)
+                frames=(cv2.resize(f,(round(320*scale),round(320*scale)),
+                                    interpolation=cv2.INTER_AREA if scale<1 else cv2.INTER_LINEAR)
+                        for f in render_frames(corners,seed))
+                stream_flow(frames,[group],len(g),**flow_kwargs)
+                values,valid,_=evaluate_group(group)
+                for k,v in values.items():
+                    mask=valid[:,0]&valid[:,1]&np.isfinite(v[:,0])&np.isfinite(v[:,1])
+                    image_acq.append(dict(motion=kind,fps=fps,spatial_scale=scale,metric=k,
+                        n_centres=int(mask.sum()),n_eligible=int((valid[:,0]&valid[:,1]).sum()),
+                        clean_score=mean(v[:,0][mask]),noisy_score=mean(v[:,1][mask])))
+    yield dict(image_acquisition=pd.DataFrame(image_acq))
