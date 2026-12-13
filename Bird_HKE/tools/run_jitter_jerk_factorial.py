@@ -81,6 +81,23 @@ def figures(macro,trade,dir_summary,curves,out):
         fig.savefig(out/f"{name}.pdf",bbox_inches="tight")
         fig.savefig(out/f"{name}.png",bbox_inches="tight",dpi=180)
         plt.close(fig)
+    # Matched factorial panels: identical regressions and exponents.
+    from tools.jitter_validation.jerk_factorial_metrics import name,GAMMAS,REGRESSIONS,NUMERATORS
+    d=macro[(macro.source=="real_prediction")&(macro.family=="full_video")]
+    if len(d):
+        y=d.groupby("metric")[["paired_strictly_increasing","adjacent_increase",
+                              "mean_downward_variation"]].mean()
+        fig,ax=plt.subplots(2,3,figsize=(9,5.3),layout="constrained")
+        for i,k in enumerate(REGRESSIONS):
+            for j,measure in enumerate(("paired_strictly_increasing","adjacent_increase","mean_downward_variation")):
+                a=ax[i,j]
+                for n in NUMERATORS:
+                    a.plot(GAMMAS,[y.loc[name(n,k,g),measure] for g in GAMMAS],
+                           marker="o",ms=3,label=n)
+                a.set(title=f"Reg{k}: {measure.replace('_',' ')}",xlabel="Normalization exponent",
+                      ylabel="Fraction")
+        ax[0,0].legend()
+        save(fig,"matched_numerator_comparison")
     # Trade-off, not a single combined score: more attenuation is stronger
     # normalization, but its desired strength is a scientific choice.
     x=trade[(trade.noise_kind=="alternating_transverse")&(trade.sigma_px==1)&(trade.speed_px_frame==16)]
