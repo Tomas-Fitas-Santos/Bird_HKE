@@ -129,7 +129,7 @@ def real_validation(batch,allow_pending,seed,bootstraps=2000,window=32,snippet_r
                                 (dashboard.seed=="seed_2026")&(dashboard.video==video)]
                 if len(saved)!=1:
                     raise ValueError(f"Ambiguous dashboard row: {path}")
-                previous=float(saved.iloc[0].normalized_jitter)
+                previous=float(saved.iloc[0]["normalized_jitter_legacy"] if "normalized_jitter_legacy" in saved.columns else saved.iloc[0]["normalized_jitter"])
                 if not np.isclose(calc,previous,rtol=2e-6,atol=1e-8):
                     raise ValueError(f"Saved raw NJ mismatch: {path}: {calc} vs {previous}")
                 predictions[(scenario,model,video)]=(p,valid)
