@@ -51,6 +51,36 @@ class VideoDashboardTests(unittest.TestCase):
             self.assertEqual(provenance["normalized_jitter_legacy"], 9.)
             self.assertEqual(provenance["normalized_jitter_samples"], 0)
 
+    def test_efficiency_import_and_checkpoint_provenance(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            audit, timing = root/"audit", root/"benchmark"
+            audit.mkdir()
+            timing.mkdir()
+            common = dict(model="hrvmamba-base", status="PASS_ARCHITECTURE_ONLY",
+                          precision="FP32", input_shape=[1,3,256,256], tf32=False)
+            (audit/"summary.json").write_text(json.dumps([
+                dict(common, mode="audit", deployment_parameters=73000000,
+                     gmacs=28., gflops=56.)]))
+            (timing/"summary.json").write_text(json.dumps([
+                dict(common, mode="benchmark", gpu="RTX 5060", warmup_iterations=100,
+                     measured_iterations=500, repetitions=3, mean_latency_ms=100.,
+                     sequential_fps=10., timing_scope="single raw forward")]))
+            (root/"additional_dashboard_runs.json").write_text(json.dumps({
+                "hrvmamba-base/FD/seed_2026": {"checkpoint_sha256": "new-hash"}}))
+            data = dashboard.load_efficiency(root, root)
+            self.assertEqual(len(data["rows"]), 13)
+            row = next(r for r in data["rows"] if r["model_id"] == "hrvmamba-base")
+            self.assertEqual(row["values"]["parameters_m"], 73.)
+            self.assertEqual(row["values"]["mean_latency_ms"], 100.)
+            self.assertIn("Architecture-only", row["checkpoint_note"])
+            self.assertIn("current video checkpoint", row["checkpoint_note"])
+            absent = next(r for r in data["rows"] if r["model_id"] == "hrformer-b")
+            self.assertEqual(absent["values"], {})
+            dashboard.export_efficiency(root, data)
+            with (root/"comparison_efficiency.csv").open(encoding="utf-8-sig") as stream:
+                self.assertEqual(len(list(csv.DictReader(stream))), 13)
+
     def test_completed_and_pending_results_and_common_subset(self):
         with tempfile.TemporaryDirectory() as work:
             batch = Path(work).resolve()
