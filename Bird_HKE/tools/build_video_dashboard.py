@@ -16,6 +16,7 @@ import shutil
 import subprocess
 from urllib.parse import quote
 
+import numpy as np
 import yaml
 
 
@@ -62,7 +63,7 @@ METRICS = (
     ("PCK@0.03_occluded_mean", "PCK@0.03 occluded", "%", "higher"),
     ("PCK@0.05_visible_mean", "PCK@0.05 visible", "%", "higher"),
     ("PCK@0.05_occluded_mean", "PCK@0.05 occluded", "%", "higher"),
-    ("normalized_jitter", "Normalized jitter (see metric provenance)", "ratio", "lower"),
+    ("normalized_jitter", "Normalized jitter (Reg5, γ=0.5)", "ratio", "lower"),
     ("velocity_error", "Velocity error", "px/s", "lower"),
     ("acceleration_error", "Acceleration error", "px/s²", "lower"),
     ("PCK_AUC", "PCK AUC (0.01–0.20)", "area", "higher"),
@@ -89,6 +90,94 @@ def parse_metrics(text: str, has_gt: bool) -> dict:
     return values
 
 
+# The final selected candidate is nj_reg5_g050 from
+# jitter_validation/partial_metrics.py, not the later jerk-factorial Reg5.
+NJ_METHOD = "nj_reg5_g050"
+NJ_EPSILON_PX = 1.0
+NJ_RADIUS = 6
+
+
+def normalized_jitter_reg5(positions):
+    """Mean NJ over valid 13-frame joint windows, in frame-index units.
+
+    No reference, bounding-box scale, temporal filter, or FPS enters NJ.
+    Return (None, 0) when no complete valid window exists.
+    """
+    p = np.asarray(positions, dtype=np.float64)
+    if p.ndim != 3 or p.shape[1:] != (4, 2):
+        raise ValueError(f"Expected [frames,4,2] positions, got {p.shape}")
+    n = len(p)
+    if n < 2 * NJ_RADIUS + 1:
+        return None, 0
+    valid = np.isfinite(p).all(axis=-1) & (p >= 0).all(axis=-1)
+    mask = np.logical_and.reduce(
+        [valid[k:n-12+k] for k in range(13)])
+    count = int(mask.sum())
+    if not count:
+        return None, 0
+    # Invalid coordinates never enter a reported window. Replace them only
+    # in this temporary working array to avoid propagating NaN/Inf warnings.
+    p = np.where(valid[..., None], p, 0.0)
+
+    def at(k):
+        return p[NJ_RADIUS+k:n-NJ_RADIUS+k]
+
+    def slope(offsets):
+        # Five equally spaced samples: centered OLS weights / sum(t**2).
+        anchor = at(offsets[0])
+        return sum(w * (at(k) - anchor) for k, w in
+                   zip(offsets, (-.2, -.1, 0., .1, .2)))
+
+    acceleration = np.linalg.norm((at(1)-at(0))-(at(0)-at(-1)), axis=-1)
+    movement = (np.linalg.norm(slope((-6,-5,-4,-3,-2)), axis=-1)
+                + np.linalg.norm(slope((2,3,4,5,6)), axis=-1)) / 2
+    cost = acceleration / np.sqrt(NJ_EPSILON_PX * (movement + NJ_EPSILON_PX))
+    eligible = cost[mask]
+    if not np.isfinite(eligible).all():
+        raise ValueError("Nonfinite final NJ on valid prediction support")
+    return float(eligible.mean()), count
+
+
+def final_jitter_for_phase(coordinates, phase, text, values, video_meta=None):
+    """Override only the displayed/exported NJ; preserve historical files."""
+    legacy = values.pop("normalized_jitter", None)
+    value, count = None, 0
+    if available(coordinates):
+        with np.load(coordinates, allow_pickle=False) as data:
+            if phase not in data:
+                raise ValueError(f"Missing {phase} coordinates: {coordinates}")
+            p = data[phase]
+            if video_meta is not None:
+                if "frames" in video_meta and len(p) != video_meta["frames"]:
+                    raise ValueError(f"Frame count mismatch: {coordinates}")
+                if "fps" in video_meta and (
+                        "fps" not in data or not np.isclose(float(data["fps"]),
+                        video_meta["fps"], rtol=1e-6, atol=1e-6)):
+                    raise ValueError(f"FPS mismatch: {coordinates}")
+            value, count = normalized_jitter_reg5(p)
+    if value is not None:
+        values["normalized_jitter"] = value
+    lines = [line for line in text.splitlines()
+             if line.partition(":")[0].strip() not in
+             {"normalized_jitter", "normalized_jitter_epsilon_px", "jitter_samples",
+              "normalized_jitter_method"}]
+    lines.extend([
+        f"normalized_jitter: {value:.10g}" if value is not None else "normalized_jitter: N/A",
+        f"normalized_jitter_method: {NJ_METHOD} (13 consecutive positions; gamma=0.5)",
+        f"normalized_jitter_epsilon_px: {NJ_EPSILON_PX:g}",
+        f"jitter_samples: {count}",
+    ])
+    if not available(coordinates):
+        lines.append("NJ unavailable: saved coordinates missing; no legacy fallback.")
+    elif value is None:
+        lines.append("NJ unavailable: no valid 13-frame joint windows.")
+    return "\n".join(lines) + "\n", {
+        "normalized_jitter_legacy": legacy,
+        "normalized_jitter_samples": count,
+        "normalized_jitter_method": NJ_METHOD,
+    }
+
+
 def export_metrics(batch: Path, data: dict) -> None:
     target = batch / "comparison_metrics.csv"
     temporary = target.with_suffix(".csv.tmp")
@@ -96,7 +185,8 @@ def export_metrics(batch: Path, data: dict) -> None:
     with temporary.open("w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=[
             "model", "scenario", "seed", "video", "phase", "ground_truth_supplied",
-            "status", *keys])
+            "status", *keys, "normalized_jitter_legacy",
+            "normalized_jitter_samples", "normalized_jitter_method"])
         writer.writeheader()
         for record in data["records"]:
             for phase, info in record["phases"].items():
@@ -105,6 +195,7 @@ def export_metrics(batch: Path, data: dict) -> None:
                     "phase": phase,
                     "ground_truth_supplied": record["has_gt"],
                     **(info["values"] if record["status"] == "completed" else {}),
+                    **(info.get("nj_provenance", {}) if record["status"] == "completed" else {}),
                 })
     temporary.replace(target)
 
@@ -118,7 +209,7 @@ def export_averages(batch: Path, data: dict) -> None:
         writer = csv.DictWriter(stream, fieldnames=[
             "scope", "model", "scenario", "seed", "phase", "metric",
             "unit", "direction", "mean", "common_video_count",
-            "total_video_count", "common_video_ids"])
+            "total_video_count", "common_video_ids", "metric_method"])
         writer.writeheader()
         for scope in ("all", "OS", "CS", "FD"):
             groups = {}
@@ -149,7 +240,8 @@ def export_averages(batch: Path, data: dict) -> None:
                             "direction": direction, "mean": mean,
                             "common_video_count": len(common),
                             "total_video_count": len(data["videos"]),
-                            "common_video_ids": ";".join(common)})
+                            "common_video_ids": ";".join(common),
+                            "metric_method": NJ_METHOD if key == "normalized_jitter" else ""})
     temporary.replace(target)
 
 
@@ -158,6 +250,7 @@ def build_index(batch: Path, browser_video: bool = False) -> dict:
     manifest_path = batch / "video_manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else []
     sources = {str(item["alias"]): str(item["source"]) for item in manifest}
+    video_meta = {Path(item["alias"]).stem: item for item in manifest}
     summary = {}
     summary_path = batch / "run_results_summary.csv"
     if summary_path.is_file():
@@ -208,6 +301,7 @@ def build_index(batch: Path, browser_video: bool = False) -> dict:
             status = summary.get((cfg_path.stem, video["id"]), "pending")
             record = {"model": model, "scenario": scenario, "seed": seed,
                       "video": video["id"], "status": status, "has_gt": video["has_gt"], "phases": {}}
+            coordinates = folder / "pose_coordinates.npz"
             for phase in ("initial", "final"):
                 directory = folder / phase
                 path = directory / "head_pose_estimation.mp4"
@@ -219,18 +313,28 @@ def build_index(batch: Path, browser_video: bool = False) -> dict:
                 plots = [{"label": p.stem, "url": relative_url(p, batch)}
                          for p in sorted(directory.glob("*.png")) if available(p)]
                 metrics_text = metrics_path.read_text(encoding="utf-8", errors="replace") if available(metrics_path) else ""
+                values = parse_metrics(metrics_text, video["has_gt"]) if status == "completed" else {}
+                provenance = {}
+                # Raw-only supplemental runs may have a copied final array but
+                # no scored final phase. Do not invent a filtered evaluation.
+                if status == "completed" and available(metrics_path):
+                    metrics_text, provenance = final_jitter_for_phase(
+                        coordinates, phase, metrics_text, values, video_meta.get(video["id"]))
                 record["phases"][phase] = {
                     "video": relative_url(preview, batch) if playable else None,
                     "original": relative_url(path, batch) if playable else None,
                     "metrics": metrics_text,
-                    "values": parse_metrics(metrics_text, video["has_gt"]) if status == "completed" else {},
+                    "values": values,
+                    "nj_provenance": provenance,
                     "plots": plots,
                 }
             record["folder"] = relative_url(folder, batch) if folder.is_dir() else None
-            coordinates = folder / "pose_coordinates.npz"
             record["coordinates"] = relative_url(coordinates, batch) if status == "completed" and available(coordinates) else None
             records.append(record)
-    reports = [{"label": name, "url": relative_url(batch / name, batch)}
+    historical = {"run_results_summary.csv", "run_results_average.csv", "hypothesis_OS_vs_CS.csv",
+                  "hypothesis_FD_HRNet.csv", "jitter_recalculation_manifest.json", "jitter_epsilon_sensitivity.csv"}
+    reports = [{"label": name + (" (historical NJ)" if name in historical else ""),
+                "url": relative_url(batch / name, batch)}
                for name in ("run_results_summary.csv", "run_results_average.csv",
                             "hypothesis_OS_vs_CS.csv", "hypothesis_FD_HRNet.csv",
                             "video_manifest.json", "jitter_recalculation_manifest.json", "jitter_epsilon_sensitivity.csv", "launcher.log",
@@ -270,7 +374,7 @@ video,.empty{width:100%;aspect-ratio:16/9;background:#152231;border-radius:7px;o
 <label>Chart metric<select id="metric"></select></label></div>
 <p class="muted" id="coverage"></p><div id="bars"></div>
 <div class="tablewrap"><table id="numbers"></table></div>
-<p class="muted">Click a metric column to sort. Percentages are PCK × 100. Across videos, each video has equal weight; only videos with that metric for every displayed experiment enter the mean. N/A means unavailable, not zero. Raw and filtered phases are never mixed. Lower jitter indicates smoother predictions, not necessarily more accurate ones. Check coverage alongside NME and temporal errors, which exclude missing predictions.</p>
+<p class="muted">Click a metric column to sort. Percentages are PCK × 100. Across videos, each video has equal weight; only videos with that metric for every displayed experiment enter the mean. N/A means unavailable, not zero. Raw and filtered phases are never mixed. NJ uses the selected Reg5 square-root normalization (epsilon = 1 px, 13 consecutive valid positions), recalculated from saved coordinates. Each video averages valid joint windows; the coverage count is exported. Missing support is N/A, never the historical NJ. Lower jitter indicates smoother predictions, not necessarily more accurate ones. Check coverage alongside NME and temporal errors, which exclude missing predictions.</p>
 </section><div id="shared-detection"></div><div id="grid"></div></main>
 <script id="data" type="application/json">__DATA__</script>
 <script>
