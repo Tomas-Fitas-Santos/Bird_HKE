@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+import numpy as np
 import yaml
 
 SCRIPT = Path(__file__).resolve().parents[1] / "Bird_HKE/tools/build_video_dashboard.py"
@@ -23,6 +24,33 @@ class VideoDashboardTests(unittest.TestCase):
             "velocity_error": 0.0, "normalized_jitter": 0.12,
         })
 
+    def test_reg5_formula_and_valid_support(self):
+        t = np.arange(25, dtype=float)
+        p = np.zeros((25, 4, 2), dtype=float)
+        p[:, :, 0] = (100 + 8*t)[:, None]
+        p[:, :, 1] = (100 + .5*(-1)**t)[:, None]
+        value, count = dashboard.normalized_jitter_reg5(p)
+        self.assertAlmostEqual(value, 2/np.sqrt(9), places=12)
+        self.assertEqual(count, 13*4)
+        self.assertAlmostEqual(dashboard.normalized_jitter_reg5(p+123)[0], value)
+        p[12, 0] = np.nan
+        p[12, 1] = -1
+        self.assertEqual(dashboard.normalized_jitter_reg5(p)[1], 13*2)
+        self.assertEqual(dashboard.normalized_jitter_reg5(p[:12]), (None, 0))
+        self.assertEqual(dashboard.normalized_jitter_reg5(np.zeros((13,4,2))), (0.,4))
+        self.assertEqual(dashboard.normalized_jitter_reg5(np.full((13,4,2),np.nan)), (None,0))
+
+    def test_missing_coordinates_never_fall_back_to_legacy(self):
+        with tempfile.TemporaryDirectory() as work:
+            values = {"normalized_jitter": 9., "PCK@0.05_mean": .8}
+            text, provenance = dashboard.final_jitter_for_phase(
+                Path(work)/"missing.npz", "initial",
+                "normalized_jitter: 9.0\nPCK@0.05_mean: 0.8\n", values)
+            self.assertEqual(values, {"PCK@0.05_mean": .8})
+            self.assertIn("normalized_jitter: N/A", text)
+            self.assertEqual(provenance["normalized_jitter_legacy"], 9.)
+            self.assertEqual(provenance["normalized_jitter_samples"], 0)
+
     def test_completed_and_pending_results_and_common_subset(self):
         with tempfile.TemporaryDirectory() as work:
             batch = Path(work).resolve()
@@ -40,8 +68,11 @@ class VideoDashboardTests(unittest.TestCase):
                     value = 0.1 if name == "HRNet-W32" else 0.2
                     if video == "bird two":
                         value = 0.9
+                    p = np.full((13, 4, 2), 100., dtype=float)
+                    p[:, :, 1] += (value/4 * (-1.)**np.arange(13))[:, None]
+                    np.savez(phase.parent / "pose_coordinates.npz", initial=p, final=p, fps=25.)
                     (phase / "evaluation_metrics.txt").write_text(
-                        f"normalized_jitter: {value}\nPCK@0.05_mean: 0.75\n"
+                        f"normalized_jitter: {value + .5}\nPCK@0.05_mean: 0.75\n"
                     )
             (batch / "run_config.json").write_text(json.dumps({
                 "configs": configs,
@@ -60,7 +91,11 @@ class VideoDashboardTests(unittest.TestCase):
             self.assertEqual(failed["status"], "failed")
             self.assertIn("bird%20one", first["phases"]["initial"]["video"])
             self.assertIsNone(failed["phases"]["initial"]["video"])
-            self.assertEqual(first["phases"]["initial"]["values"], {"normalized_jitter": 0.1})
+            self.assertAlmostEqual(first["phases"]["initial"]["values"]["normalized_jitter"], .1)
+            self.assertEqual(first["phases"]["initial"]["nj_provenance"]["normalized_jitter_legacy"], .6)
+            self.assertEqual(first["phases"]["initial"]["nj_provenance"]["normalized_jitter_samples"], 4)
+            self.assertEqual(first["phases"]["final"]["values"], {})
+            self.assertIn("normalized_jitter: 0.1", first["phases"]["initial"]["metrics"])
             self.assertEqual(failed["phases"]["initial"]["values"], {})
             dashboard.export_metrics(batch, data)
             dashboard.export_averages(batch, data)
@@ -70,8 +105,14 @@ class VideoDashboardTests(unittest.TestCase):
                       and r["metric"] == "normalized_jitter"]
             self.assertEqual(len(jitter), 2)
             self.assertTrue(all(r["common_video_count"] == "1" for r in jitter))
-            self.assertEqual({r["model"]: float(r["mean"]) for r in jitter},
-                             {"HRNet-W32": 0.1, "HR-MambaViT": 0.2})
+            for row in jitter:
+                self.assertAlmostEqual(float(row["mean"]), {"HRNet-W32": .1, "HR-MambaViT": .2}[row["model"]])
+                self.assertEqual(row["metric_method"], dashboard.NJ_METHOD)
+            with (batch / "comparison_metrics.csv").open(encoding="utf-8-sig", newline="") as stream:
+                exported = list(csv.DictReader(stream))
+            self.assertAlmostEqual(float(exported[0]["normalized_jitter"]), .1)
+            self.assertEqual(float(exported[0]["normalized_jitter_legacy"]), .6)
+            self.assertEqual(exported[0]["normalized_jitter_samples"], "4")
             pck = [r for r in rows if r["metric"] == "PCK@0.05_mean"]
             self.assertTrue(all(r["mean"] == "" for r in pck))
 
