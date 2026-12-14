@@ -14,10 +14,133 @@ from pathlib import Path
 import os
 import shutil
 import subprocess
+import sys
 from urllib.parse import quote
 
 import numpy as np
 import yaml
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+from model_paths import FINAL_MODEL_IDS, run_relative
+
+DEFAULT_EFFICIENCY_ROOT = REPO / "model_complexity/final_manuscript"
+EFFICIENCY_METRICS = (
+    ("parameters_m", "Deployment parameters", "M", "lower"),
+    ("gmacs", "GMACs", "", "lower"),
+    ("gflops", "GFLOPs", "", "lower"),
+    ("mean_latency_ms", "Mean latency", "ms", "lower"),
+    ("std_latency_ms", "Latency SD", "ms", "lower"),
+    ("median_latency_ms", "Median latency", "ms", "lower"),
+    ("p95_latency_ms", "P95 latency", "ms", "lower"),
+    ("sequential_fps", "Sequential forward FPS", "fps", "higher"),
+    ("peak_allocated_mib", "Peak allocated VRAM", "MiB", "lower"),
+    ("peak_reserved_mib", "Peak reserved VRAM", "MiB", "lower"),
+)
+
+
+def load_efficiency(root, batch):
+    """Import model-level audits and measured timings, not per-video stats."""
+    root = Path(root)
+    sources = {}
+    reports = {}
+    for mode in ("audit", "benchmark"):
+        path = root / mode / "summary.json"
+        if not path.is_file():
+            reports[mode] = {}
+            continue
+        sources[mode] = str(path.resolve())
+        rows = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(rows, list):
+            raise ValueError(f"Expected report list: {path}")
+        reports[mode] = {}
+        for row in rows:
+            model = row["model"]
+            if model in reports[mode]:
+                raise ValueError(f"Duplicate {mode} report: {model}")
+            if row.get("mode") != mode:
+                raise ValueError(f"Unexpected report mode for {model}: {path}")
+            reports[mode][model] = row
+
+    registry = Path(batch) / "additional_dashboard_runs.json"
+    receipts = json.loads(registry.read_text(encoding="utf-8-sig")) if registry.is_file() else {}
+    rows = []
+    benchmark_protocols = set()
+    for model in FINAL_MODEL_IDS:
+        audit = reports["audit"].get(model, {})
+        timing = reports["benchmark"].get(model, {})
+        row = dict(model_id=model, model="/".join(run_relative(model, "FD").parts[:-2]),
+                   audit_status=audit.get("status", "MISSING"),
+                   benchmark_status=timing.get("status", "MISSING"),
+                   audit_checkpoint_sha256=audit.get("checkpoint_sha256"),
+                   benchmark_checkpoint_sha256=timing.get("checkpoint_sha256"),
+                   checkpoint_note="", gpu=timing.get("gpu"), precision=timing.get("precision"),
+                   warmup_iterations=timing.get("warmup_iterations"),
+                   measured_iterations=timing.get("measured_iterations"),
+                   repetitions=timing.get("repetitions"),
+                   profiled_uncertainty_enabled=audit.get("profiled_uncertainty_enabled"),
+                   evaluated_uncertainty_enabled=audit.get("evaluated_uncertainty_enabled"))
+        values = {}
+        def take(report, source, target=None, divisor=1):
+            value = report.get(source)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0:
+                values[target or source] = value / divisor
+
+        audit_ok = audit.get("status") in ("PASS_TRAINED", "PASS_ARCHITECTURE_ONLY")
+        timing_ok = timing.get("status") in ("PASS_TRAINED", "PASS_ARCHITECTURE_ONLY")
+        for report, passed in ((audit, audit_ok), (timing, timing_ok)):
+            if passed and (report.get("precision") != "FP32"
+                           or report.get("input_shape") != [1,3,256,256]
+                           or report.get("tf32") is not False):
+                raise ValueError(f"Incompatible profiling protocol for {model}: {report.get('mode')}")
+        if audit_ok:
+            take(audit, "deployment_parameters", "parameters_m", 1e6)
+            take(audit, "gmacs")
+            take(audit, "gflops")
+        if timing_ok:
+            benchmark_protocols.add((timing.get("gpu"), timing.get("precision"),
+                timing.get("warmup_iterations"), timing.get("measured_iterations"),
+                timing.get("repetitions"), timing.get("timing_scope")))
+            for key, _, _, _ in EFFICIENCY_METRICS[3:]:
+                take(timing, key)
+        notes = []
+        if audit.get("status") == "PASS_ARCHITECTURE_ONLY" or timing.get("status") == "PASS_ARCHITECTURE_ONLY":
+            notes.append("Architecture-only profiling; trained checkpoint not verified")
+        receipt = receipts.get(f"{model}/FD/seed_2026", {})
+        current_hash = receipt.get("checkpoint_sha256")
+        if current_hash:
+            for label, report, passed in (("Audit", audit, audit_ok), ("Latency", timing, timing_ok)):
+                if passed and report.get("checkpoint_sha256") != current_hash:
+                    notes.append(f"{label} not verified against current video checkpoint")
+        if audit_ok and timing_ok and audit.get("checkpoint_sha256") and timing.get("checkpoint_sha256") and audit["checkpoint_sha256"] != timing["checkpoint_sha256"]:
+            notes.append("Audit and latency checkpoint hashes differ")
+        if audit.get("evaluated_uncertainty_enabled") and not audit.get("profiled_uncertainty_enabled"):
+            notes.append("Profile excludes uncertainty branch used in evaluation")
+        row["checkpoint_note"] = "; ".join(notes)
+        row["values"] = values
+        rows.append(row)
+    if len(benchmark_protocols) > 1:
+        raise ValueError("Mixed latency benchmark protocols; select one comparable report set")
+    protocol = next(iter(benchmark_protocols), None)
+    return dict(rows=rows, metrics=EFFICIENCY_METRICS, sources=sources,
+                protocol=list(protocol) if protocol else None)
+
+
+def export_efficiency(batch, efficiency):
+    target = batch / "comparison_efficiency.csv"
+    temporary = target.with_suffix(".csv.tmp")
+    keys = [key for key, _, _, _ in EFFICIENCY_METRICS]
+    fields = ["model_id", "model", "audit_status", "benchmark_status",
+              "audit_checkpoint_sha256", "benchmark_checkpoint_sha256",
+              "checkpoint_note", "gpu", "precision", "warmup_iterations",
+              "measured_iterations", "repetitions", "profiled_uncertainty_enabled",
+              "evaluated_uncertainty_enabled", *keys]
+    with temporary.open("w", newline="", encoding="utf-8-sig") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields)
+        writer.writeheader()
+        for row in efficiency["rows"]:
+            writer.writerow({**{k:v for k,v in row.items() if k != "values"}, **row["values"]})
+    temporary.replace(target)
 
 
 def relative_url(path: Path, batch: Path) -> str:
@@ -375,6 +498,12 @@ video,.empty{width:100%;aspect-ratio:16/9;background:#152231;border-radius:7px;o
 <p class="muted" id="coverage"></p><div id="bars"></div>
 <div class="tablewrap"><table id="numbers"></table></div>
 <p class="muted">Click a metric column to sort. Percentages are PCK × 100. Across videos, each video has equal weight; only videos with that metric for every displayed experiment enter the mean. N/A means unavailable, not zero. Raw and filtered phases are never mixed. NJ uses the selected Reg5 square-root normalization (epsilon = 1 px, 13 consecutive valid positions), recalculated from saved coordinates. Each video averages valid joint windows; the coverage count is exported. Missing support is N/A, never the historical NJ. Lower jitter indicates smoother predictions, not necessarily more accurate ones. Check coverage alongside NME and temporal errors, which exclude missing predictions.</p>
+</section>
+<section class="comparison"><h2>Model complexity and inference efficiency</h2>
+<p class="muted" id="efficiency-protocol"></p>
+<div class="controls"><label>Efficiency chart metric<select id="efficiency-metric"></select></label></div>
+<div id="efficiency-bars"></div><div class="tablewrap"><table id="efficiency-table"></table></div>
+<p class="muted">One row per final architecture, independent of video and training scenario selection. FLOPs = 2 × MACs + scalar operations. Latency and FPS describe a single synchronized raw pose-network forward, not end-to-end video throughput. VRAM is measured allocated/reserved GPU memory. Architecture-only or checkpoint-mismatched profiles are identified explicitly. N/A denotes missing verified measurements.</p>
 </section><div id="shared-detection"></div><div id="grid"></div></main>
 <script id="data" type="application/json">__DATA__</script>
 <script>
@@ -457,8 +586,54 @@ for(const [key,label] of d.metrics)option($('metric'),key,label);
 $('metric').value='normalized_jitter';
 $('scope').onchange=comparison;$('metric').onchange=comparison;
 
+let efficiencySort='mean_latency_ms';
+function renderEfficiency(){
+  const e=d.efficiency, table=$('efficiency-table'), bars=$('efficiency-bars');
+  table.replaceChildren();bars.replaceChildren();
+  if(!e)return;
+  const rows=e.rows.filter(r=>$('model').value==='All'||r.model===$('model').value);
+  const direction=e.metrics.find(m=>m[0]===efficiencySort)?.[3]||'lower';
+  rows.sort((a,b)=>{
+    const x=a.values[efficiencySort],y=b.values[efficiencySort];
+    if(!Number.isFinite(x))return Number.isFinite(y)?1:a.model.localeCompare(b.model);
+    if(!Number.isFinite(y))return -1;
+    return direction==='higher'?y-x:x-y;
+  });
+  const fmt=(v)=>Number.isFinite(v)?v.toFixed(3):'N/A';
+  const head=el('tr');head.append(el('th','Architecture'));
+  for(const [key,label,unit] of e.metrics){
+    const th=el('th'), b=el('button',label+(unit?' ('+unit+')':''));
+    b.onclick=()=>{efficiencySort=key;renderEfficiency()};th.append(b);head.append(th);
+  }
+  head.append(el('th','Audit / latency status'),el('th','Provenance notes'));table.append(head);
+  for(const row of rows){
+    const tr=el('tr');tr.append(el('td',row.model));
+    for(const [key] of e.metrics)tr.append(el('td',fmt(row.values[key]),Number.isFinite(row.values[key])?'':'na'));
+    tr.append(el('td',row.audit_status+' / '+row.benchmark_status),el('td',row.checkpoint_note||'—'));
+    table.append(tr);
+  }
+  const key=$('efficiency-metric').value, info=e.metrics.find(m=>m[0]===key);
+  if(!info)return;
+  const ranked=rows.filter(r=>Number.isFinite(r.values[key])).sort((a,b)=>info[3]==='higher'?b.values[key]-a.values[key]:a.values[key]-b.values[key]);
+  if(!ranked.length){bars.append(el('p','No verified benchmark values for this selection.','muted'));return}
+  const max=Math.max(...ranked.map(r=>r.values[key]),1e-12);
+  for(const row of ranked){
+    const bar=el('div',undefined,'barrow'),track=el('div',undefined,'bartrack'),fill=el('div',undefined,'barfill');
+    fill.style.width=(100*row.values[key]/max)+'%';track.append(fill);
+    bar.append(el('div',row.model,'barlabel'),track,el('div',fmt(row.values[key]),'barval'));bars.append(bar);
+  }
+}
+if(d.efficiency){
+  for(const [key,label,unit] of d.efficiency.metrics)option($('efficiency-metric'),key,label+(unit?' ('+unit+')':''));
+  $('efficiency-metric').value='mean_latency_ms';
+  $('efficiency-metric').onchange=renderEfficiency;
+  const p=d.efficiency.protocol;
+  $('efficiency-protocol').textContent=p?p[0]+' · '+p[1]+' · batch 1 · 256 × 256 · '+p[2]+' warmup · '+p[3]+' forwards × '+p[4]+' repetitions':'No latency benchmark report found.';
+}
+
 function render(){
   comparison();
+  renderEfficiency();
   const detection=$('shared-detection');detection.replaceChildren();
   const input=d.videos.find(v=>v.id===$('video').value);
   if(input&&(input.detection_video||input.detection_plot)){
@@ -504,11 +679,16 @@ def main():
     parser.add_argument("--batch", required=True, type=Path)
     parser.add_argument("--browser-video", action="store_true",
                         help="Create optional H.264 preview copies using ffmpeg (extra disk space/time).")
+    parser.add_argument("--efficiency-root", type=Path, default=DEFAULT_EFFICIENCY_ROOT,
+                        help="Directory containing audit/summary.json and benchmark/summary.json")
     args = parser.parse_args()
     batch = args.batch.resolve()
     if args.browser_video and not shutil.which("ffmpeg"):
         parser.error("--browser-video requires ffmpeg on PATH")
     data = build_index(batch, args.browser_video)
+    data["efficiency"] = load_efficiency(args.efficiency_root, batch)
+    export_efficiency(batch, data["efficiency"])
+    data["reports"].insert(0, {"label": "comparison_efficiency.csv", "url": "comparison_efficiency.csv"})
     export_metrics(batch, data)
     export_averages(batch, data)
     data["reports"].insert(0, {"label": "comparison_averages.csv", "url": "comparison_averages.csv"})
