@@ -59,11 +59,11 @@ def load_batch(batch,allow_pending):
                 saved=table[(table.model==model_folder)&(table.scenario==scenario)&
                             (table.seed=="seed_2026")&(table.video==video)]
                 calc=mean(point_metrics(p,fps)["nj"][triplets(valid)])
-                if len(saved)!=1 or not np.isclose(calc,float(saved.iloc[0].normalized_jitter),rtol=2e-6,atol=1e-8):
+                if len(saved)!=1 or not np.isclose(calc,float(saved.iloc[0]["normalized_jitter_legacy"] if "normalized_jitter_legacy" in saved.columns else saved.iloc[0]["normalized_jitter"]),rtol=2e-6,atol=1e-8):
                     raise ValueError(f"Archived three-frame NJ does not match raw poses: {path}")
                 pred[(scenario,model,video)]=(p,valid)
                 provenance.append(dict(kind="prediction",model=model,scenario=scenario,video=video,
-                    path=str(path),sha256=sha(path),archived_nj=float(saved.iloc[0].normalized_jitter),
+                    path=str(path),sha256=sha(path),archived_nj=float(saved.iloc[0]["normalized_jitter_legacy"] if "normalized_jitter_legacy" in saved.columns else saved.iloc[0]["normalized_jitter"]),
                     verified_three_frame_nj=calc))
     if not pred:
         raise ValueError("No complete registered predictions")
